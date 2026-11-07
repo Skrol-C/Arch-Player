@@ -545,21 +545,45 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
           itemBuilder: (context, i) {
             final t = tracks[i];
             final owned = t.owned;
+            // Hairline between rows only, never after the last —
+            // same recipe as the local playlist page.
+            final divider = i < tracks.length - 1
+                ? Divider(
+                    height: 1,
+                    thickness: 1,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.12),
+                  )
+                : const SizedBox.shrink();
             if (owned != null) {
-              return SongRow(
-                song: owned,
-                isCurrent: ref.watch(currentSongProvider).value?.id == owned.id,
-                onTap: () => playAndOpen(
-                  ref,
-                  context,
-                  () => ref.read(audioHandlerProvider).playSong(owned, [
-                    for (final x in tracks)
-                      if (x.owned != null) x.owned!,
-                  ]),
-                ),
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SongRow(
+                    song: owned,
+                    isCurrent:
+                        ref.watch(currentSongProvider).value?.id == owned.id,
+                    onTap: () => playAndOpen(
+                      ref,
+                      context,
+                      () => ref
+                          .read(audioHandlerProvider)
+                          .playSong(owned, [
+                        for (final x in tracks)
+                          if (x.owned != null) x.owned!,
+                      ]),
+                    ),
+                  ),
+                  divider,
+                ],
               );
             }
-            return ListTile(
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 20,
                 vertical: 4,
@@ -620,9 +644,12 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
                   previewUrl: '',
                 );
               },
-            );
-          },
-        ),
+            ),
+            divider,
+          ],
+        );
+      },
+    ),
         const SliverToBoxAdapter(child: SizedBox(height: 140)),
       ],
     );
