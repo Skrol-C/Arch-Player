@@ -40,6 +40,10 @@ Future<void> playGuarded(
 /// it). Mounts never lie.
 int _playerRoutes = 0;
 
+/// The mounted player route, if any. Lets a preview tap surface
+/// the existing player instead of stacking a second copy.
+ModalRoute<dynamic>? _playerRoute;
+
 void openPlayer(WidgetRef ref, BuildContext context) {
   if (!ref.read(playerOpenProvider)) {
     ref.read(playerOpenProvider.notifier).state = true;
@@ -59,6 +63,7 @@ void openPlayer(WidgetRef ref, BuildContext context) {
   }
   if (_playerRoutes > 0) {
     ArchLog.i('player', 'openPlayer early return (route mounted)');
+    _surfacePlayer(context);
     return;
   }
   if (!context.mounted) return;
@@ -93,20 +98,42 @@ class _PlayerRouteMarker extends StatefulWidget {
 }
 
 class _PlayerRouteMarkerState extends State<_PlayerRouteMarker> {
+  bool _counted = false;
+
   @override
-  void initState() {
-    super.initState();
-    _playerRoutes++;
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_counted) {
+      _counted = true;
+      _playerRoutes++;
+      _playerRoute = ModalRoute.of(context);
+    }
   }
 
   @override
   void dispose() {
     _playerRoutes--;
+    _playerRoute = null;
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => const PlayerScreen();
+}
+
+/// Bring the mounted player route to the front: pop everything
+/// above it (artist pages pushed from inside the player), stop at
+/// the shell if it is somehow gone. A preview tap always answers
+/// with the player visible, never audio behind a buried route.
+void _surfacePlayer(BuildContext context) {
+  final pr = _playerRoute;
+  if (pr == null) return;
+  try {
+    Navigator.of(context).popUntil((r) => r == pr || r.isFirst);
+    ArchLog.i('player', 'openPlayer surfaced mounted route');
+  } catch (e) {
+    ArchLog.w('player', 'surface failed: $e');
+  }
 }
 
 /// Crash-card escape: clears both flags when a route push/pop dies
