@@ -31,8 +31,14 @@ Future<void> playGuarded(
 /// out as a fullscreen route instead of opening invisibly
 /// underneath (the old bug: docks hid, no player appeared).
 /// Fire-and-forget by design: callers never await the player's
-/// lifetime. Double taps collapse into one route.
-bool _playerRouteOpen = false;
+/// lifetime. Mounted routes collapse into one.
+///
+/// Double-push guard reads the MOUNTED route count, not a latched
+/// bool: a push that throws (or a pop whose .then never lands) used
+/// to wedge a static flag true forever, arming the overlay invisibly
+/// under pushed pages (audio with no player until backs revealed
+/// it). Mounts never lie.
+int _playerRoutes = 0;
 
 void openPlayer(WidgetRef ref, BuildContext context) {
   if (!ref.read(playerOpenProvider)) {
@@ -45,25 +51,28 @@ void openPlayer(WidgetRef ref, BuildContext context) {
     // anywhere (the stuck-pill state). Heal it here, loudly.
     if (ref.read(playerRouteOpenProvider)) {
       ArchLog.i('player', 'openPlayer: stale route flag cleared');
-      _playerRouteOpen = false;
       ref.read(playerRouteOpenProvider.notifier).state = false;
     }
+    ArchLog.i('player',
+        'openPlayer overlay path (route=${route == null ? 'null' : 'first'})');
     return;
   }
-  if (_playerRouteOpen) return;
+  if (_playerRoutes > 0) {
+    ArchLog.i('player', 'openPlayer early return (route mounted)');
+    return;
+  }
   if (!context.mounted) return;
-  _playerRouteOpen = true;
+  ArchLog.i('player', 'openPlayer push path');
   ref.read(playerRouteOpenProvider.notifier).state = true;
   unawaited(
     Navigator.of(context)
         .push<bool>(
           MaterialPageRoute(
             fullscreenDialog: true,
-            builder: (_) => const PlayerScreen(),
+            builder: (_) => const _PlayerRouteMarker(),
           ),
         )
         .then((_) {
-      _playerRouteOpen = false;
       // The route may outlive the widget that opened it (dispose
       // during playback): ref reads then throw. Guard, don't crash.
       try {
@@ -74,10 +83,36 @@ void openPlayer(WidgetRef ref, BuildContext context) {
   );
 }
 
+/// Marks the pushed player route: mounts count, pops uncount.
+/// The guard above reads this, never a latched flag.
+class _PlayerRouteMarker extends StatefulWidget {
+  const _PlayerRouteMarker();
+
+  @override
+  State<_PlayerRouteMarker> createState() => _PlayerRouteMarkerState();
+}
+
+class _PlayerRouteMarkerState extends State<_PlayerRouteMarker> {
+  @override
+  void initState() {
+    super.initState();
+    _playerRoutes++;
+  }
+
+  @override
+  void dispose() {
+    _playerRoutes--;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const PlayerScreen();
+}
+
 /// Crash-card escape: clears both flags when a route push/pop dies
 /// mid-flight and leaves the dock hidden with no player on top.
+/// The mounted-route count maintains itself via dispose.
 void resetPlayerFlags(WidgetRef ref) {
-  _playerRouteOpen = false;
   ref.read(playerRouteOpenProvider.notifier).state = false;
   ref.read(playerOpenProvider.notifier).state = false;
 }
@@ -89,7 +124,7 @@ void closePlayer(WidgetRef ref, BuildContext context) {
   // Eager clear: the push-.then clears these on pop, but a pop that
   // never completes its future would wedge the dock hidden. Clearing
   // up front keeps every close self-healing; the .then repeats it.
-  _playerRouteOpen = false;
+  // The mounted count drops in the marker's dispose on pop.
   ref.read(playerOpenProvider.notifier).state = false;
   ref.read(playerRouteOpenProvider.notifier).state = false;
   final route = ModalRoute.of(context);
