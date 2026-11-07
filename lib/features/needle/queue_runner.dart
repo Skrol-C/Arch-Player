@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/jobs/notify.dart';
 import '../../core/log.dart';
 import '../library/library_providers.dart';
 import 'catalog_store.dart';
@@ -30,14 +33,21 @@ bool _running = false;
 Future<void> runQueue(ProviderContainer container) async {
   if (_running) return;
   _running = true;
+  var landed = 0;
+  var failed = 0;
   try {
-    await _drain(container);
+    final result = await _drain(container);
+    landed = result.landed;
+    failed = result.failed;
   } finally {
     _running = false;
+    await ArchNotify.queueSummary(landed: landed, failed: failed);
   }
 }
 
-Future<void> _drain(ProviderContainer container) async {
+Future<({int landed, int failed})> _drain(ProviderContainer container) async {
+  var landed = 0;
+  var failed = 0;
   final queue = container.read(downloadQueueProvider.notifier);
   while (true) {
     final jobs = container.read(downloadQueueProvider);
@@ -48,8 +58,15 @@ Future<void> _drain(ProviderContainer container) async {
         break;
       }
     }
-    if (next == null) return;
+    if (next == null) return (landed: landed, failed: failed);
     await _runJob(container, queue, next);
+    final row = [
+      for (final j in container.read(downloadQueueProvider))
+        if (j.id == next.id) j,
+    ].firstOrNull;
+    if (row == null) continue;
+    if (row.state == QueueState.done) landed++;
+    if (row.state == QueueState.failed) failed++;
   }
 }
 
@@ -113,6 +130,22 @@ Future<void> _runJob(
         releaseType: job.releaseType,
         onPhase: (phase, progress) {
           queue.update(job.id, phase: phase, progress: progress);
+          // Shade progress, throttled inside the notifier: the
+          // runner ticks fast and the shade updates at most 1Hz.
+          final rows = container.read(downloadQueueProvider);
+          var finished = 0;
+          for (final r in rows) {
+            if (r.state == QueueState.done ||
+                r.state == QueueState.failed) {
+              finished++;
+            }
+          }
+          unawaited(ArchNotify.queueProgress(
+            title: job.title,
+            position: (finished + 1).clamp(1, rows.length.clamp(1, 999)),
+            total: rows.length.clamp(1, 999),
+            fraction: progress,
+          ));
         },
       );
       landedPath = pulled.path;

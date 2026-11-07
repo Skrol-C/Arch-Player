@@ -5,6 +5,7 @@ mod ext;
 mod fingerprint;
 mod host;
 mod prelude;
+mod probe;
 mod sandbox;
 mod session;
 mod transform;

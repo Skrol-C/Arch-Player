@@ -128,6 +128,20 @@ Future<String> needleExtCall({
   timeoutMs: timeoutMs,
 );
 
+/// Lightweight audio probe for analysis jobs (header-only, no
+/// decode): duration, sample rate, channels, container, codec,
+/// size, estimated bitrate. Returns JSON, never throws.
+Future<String> needleAudioProbe({required String path}) =>
+    NeedleCore.instance.api.crateApiNeedleAudioProbe(path: path);
+
+/// Batch acoustic fingerprints for analysis jobs: one bridge
+/// call for N files, per-row envelopes (see
+/// fingerprint::fingerprint_many). Returns JSON, never throws.
+Future<String> needleFingerprintBatch({required String pathsJson}) => NeedleCore
+    .instance
+    .api
+    .crateApiNeedleFingerprintBatch(pathsJson: pathsJson);
+
 /// Self-test: proves the sandbox round-trips, reports JS errors as
 /// data, and enforces timeouts. Called once at startup in debug;
 /// the envelope is logged, never trusted blindly.

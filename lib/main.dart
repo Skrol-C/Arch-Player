@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 
 import 'core/app_prefs.dart';
+import 'core/jobs/notify.dart';
 import 'core/log.dart';
 import 'core/theme.dart';
 import 'features/needle/needle_core.dart';
@@ -26,6 +27,9 @@ import 'features/shell/shell.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await ArchLog.init();
+  // Shade notifications (Level 1, app alive): best-effort, never
+  // fatal. A dead notifier silences badges, never pulls.
+  await ArchNotify.init();
   // Needle core (Rust): best-effort at startup, never fatal. A dead
   // bridge disables downloads, never playback - verified by ping.
   await Needle.ensureReady();

@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/log.dart';
 import 'extension.dart';
@@ -80,6 +83,70 @@ class QueueJob {
         progress: progress ?? this.progress,
         error: error,
       );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'artist': artist,
+        'album': album,
+        'art': art,
+        'isrc': isrc,
+        'providers': [
+          for (final p in providers) {'id': p.id, 'name': p.name},
+        ],
+        'attempt': attempt,
+        'quality': quality,
+        'releaseType': releaseType,
+        'state': state.name,
+        'phase': phase.name,
+        'progress': progress,
+        'error': error,
+      };
+
+  /// Lenient decode: a corrupt row decodes to null and is skipped,
+  /// never a poisoned queue. Done rows are dropped (stale); active
+  /// rows died with the process and re-enter as queued.
+  static QueueJob? fromJson(dynamic e) {
+    try {
+      if (e is! Map) return null;
+      final providers = [
+        for (final p in (e['providers'] as List? ?? const []))
+          if (p is Map)
+            (
+              id: (p['id'] as String?) ?? '',
+              name: (p['name'] as String?) ?? '',
+            ),
+      ];
+      if (providers.isEmpty) return null;
+      final restored = QueueState.values.asNameMap()[e['state'] as String?];
+      final state = switch (restored) {
+        QueueState.active => QueueState.queued,
+        QueueState.done => null,
+        final s? => s,
+        null => QueueState.queued,
+      };
+      if (state == null) return null;
+      return QueueJob(
+        id: (e['id'] as String?) ?? '',
+        title: (e['title'] as String?) ?? '',
+        artist: (e['artist'] as String?) ?? '',
+        album: (e['album'] as String?) ?? '',
+        art: (e['art'] as String?) ?? '',
+        isrc: (e['isrc'] as String?) ?? '',
+        providers: providers,
+        attempt: (e['attempt'] as num?)?.toInt() ?? 0,
+        quality: (e['quality'] as String?) ?? NeedlePrefs.qualityLossless,
+        releaseType: (e['releaseType'] as String?) ?? '',
+        state: state,
+        phase: QueuePhase.values.asNameMap()[e['phase'] as String?] ??
+            QueuePhase.resolving,
+        progress: (e['progress'] as num?)?.toDouble() ?? 0,
+        error: e['error'] as String?,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 final downloadQueueProvider =
@@ -92,9 +159,58 @@ final needleGlowProvider = StateProvider<bool>((ref) => false);
 
 class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
   static int _seq = 0;
+  static const _persistKey = 'arch.queue';
+  static const _persistCap = 100;
+  DateTime _lastSave = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
-  List<QueueJob> build() => const [];
+  List<QueueJob> build() {
+    _restore();
+    return const [];
+  }
+
+  /// Restore across restarts: queued/paused/failed rows survive,
+  /// done rows are stale and dropped, active rows died with the
+  /// process and re-enter as queued. Never throws.
+  Future<void> _restore() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_persistKey);
+      if (raw == null || raw.isEmpty) return;
+      final list = jsonDecode(raw) as List;
+      final restored = [
+        for (final e in list)
+          ?QueueJob.fromJson(e),
+      ].take(_persistCap).toList();
+      if (restored.isNotEmpty) {
+        state = restored;
+        ArchLog.i('queue', 'restored ${restored.length} jobs');
+      }
+    } catch (e) {
+      ArchLog.w('queue', 'restore failed: $e');
+    }
+  }
+
+  Future<void> _save() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_persistKey,
+          jsonEncode([for (final j in state.take(_persistCap)) j.toJson()]));
+      _lastSave = DateTime.now();
+    } catch (e) {
+      ArchLog.w('queue', 'persist failed: $e');
+    }
+  }
+
+  /// Progress ticks fire fast: persist on state/phase changes and
+  /// at most every 5s otherwise, so the disk never sees 60Hz.
+  void _saveTick(QueueJob before, QueueJob after) {
+    if (before.state != after.state ||
+        before.phase != after.phase ||
+        DateTime.now().difference(_lastSave).inSeconds >= 5) {
+      _save();
+    }
+  }
 
   /// Enqueue a pull. Returns the job id. The runner (wired next)
   /// picks it up; until then it waits honestly as queued.
@@ -136,6 +252,7 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
     );
     state = [...state, job];
     ArchLog.i('queue', 'enqueued $title ($id, ${job.providers.length} providers)');
+    _save();
     return id;
   }
 
@@ -146,6 +263,10 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
       String? error,
       int? attempt,
       bool clearError = false}) {
+    QueueJob? before;
+    for (final j in this.state) {
+      if (j.id == id) before = j;
+    }
     this.state = [
       for (final j in this.state)
         if (j.id == id)
@@ -159,6 +280,11 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
         else
           j,
     ];
+    if (before != null) {
+      for (final j in this.state) {
+        if (j.id == id) _saveTick(before, j);
+      }
+    }
   }
 
   /// Pause holds a queued job; an active extension call cannot be
@@ -172,11 +298,13 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
         update(id, state: QueueState.queued);
       }
     }
+    _save();
   }
 
   void cancel(String id) {
     state = state.where((j) => j.id != id).toList();
     ArchLog.i('queue', 'cancelled $id');
+    _save();
   }
 
   void retry(String id) {
@@ -186,6 +314,7 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
         progress: 0,
         attempt: 0,
         clearError: true);
+    _save();
   }
 
   void clearDone() {
@@ -193,6 +322,7 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
         .where((j) =>
             j.state != QueueState.done && j.state != QueueState.failed)
         .toList();
+    _save();
   }
 
   int get activeCount =>

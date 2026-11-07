@@ -36,6 +36,32 @@ pub fn fingerprint_file(path: &str) -> String {
     }
 }
 
+/// Batch fingerprint for analysis jobs: `paths_json` is a JSON
+/// array of file paths (capped at 64). Returns `{ok:true,
+/// results:[{path, ok, fingerprint?, duration?, error?}]}`.
+/// One slow file never poisons the batch; errors are per-row
+/// data, never throws.
+pub fn fingerprint_many(paths_json: &str) -> String {
+    let paths: Vec<String> = serde_json::from_str(paths_json).unwrap_or_default();
+    let mut results = Vec::new();
+    for path in paths.iter().take(64) {
+        match fingerprint_inner(path) {
+            Ok((print, duration)) => results.push(serde_json::json!({
+                "path": path,
+                "ok": true,
+                "fingerprint": print,
+                "duration": duration,
+            })),
+            Err(e) => results.push(serde_json::json!({
+                "path": path,
+                "ok": false,
+                "error": e,
+            })),
+        }
+    }
+    serde_json::json!({"ok": true, "results": results}).to_string()
+}
+
 fn fingerprint_inner(path: &str) -> Result<(String, u64), String> {
     if path.is_empty() || path.len() > 1024 {
         return Err("bad path".to_owned());
