@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 
-import '../../core/app_prefs.dart';
 import '../../core/glass.dart';
 import '../../core/log.dart';
 import '../../core/motion.dart';
@@ -28,7 +27,7 @@ class MiniPlayer extends ConsumerWidget {
     final goo = ref.watch(pillGooProvider);
     if (song == null) return const SizedBox.shrink();
     final handler = ref.read(audioHandlerProvider);
-    final amoled = ref.watch(appThemeModeProvider) == AppThemeMode.amoled;
+    final dark = isDarkGlass(context);
     final scheme = Theme.of(context).colorScheme;
     return Dismissible(
       key: ValueKey('mini-${song.id}'),
@@ -42,9 +41,9 @@ class MiniPlayer extends ConsumerWidget {
         style: goo
             ? ArchGlass.capsule(
                 radius: 34,
-                amoled: amoled,
+                dark: dark,
               ).copyWith(adaptivity: LiquidGlassAdaptivity.none)
-            : ArchGlass.capsule(radius: 34, amoled: amoled),
+            : ArchGlass.capsule(radius: 34, dark: dark),
         touch: ArchGlass.lensTouch(),
         child: GestureDetector(
           onTap: () => openPlayer(ref, context),
@@ -166,10 +165,9 @@ class _GlassCircle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final amoled =
-        Theme.of(context).scaffoldBackgroundColor == amoledBlack;
+    final dark = isDarkGlass(context);
     return LiquidGlassLens(
-      style: ArchGlass.circle(radius: 28, amoled: amoled),
+      style: ArchGlass.circle(radius: 28, dark: dark),
       touch: ArchGlass.lensTouch(),
       child: SizedBox(
         width: 48,

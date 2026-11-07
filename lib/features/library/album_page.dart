@@ -790,7 +790,7 @@ class _AlbumBar extends ConsumerWidget {
         padding: const EdgeInsets.all(8),
         child: LiquidGlassLens(
           style:
-              ArchGlass.circle(radius: 24, amoled: isAmoledScheme(context)),
+              ArchGlass.circle(radius: 24, dark: isDarkGlass(context)),
           child: IconButton(
             onPressed: onBack,
             icon: Icon(Icons.arrow_back,
@@ -803,7 +803,7 @@ class _AlbumBar extends ConsumerWidget {
           padding: const EdgeInsets.all(8),
           child: LiquidGlassLens(
             style:
-                ArchGlass.capsule(radius: 24, amoled: isAmoledScheme(context)),
+                ArchGlass.capsule(radius: 24, dark: isDarkGlass(context)),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [

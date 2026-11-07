@@ -272,7 +272,7 @@ class _MorphPageState extends State<_MorphPage> {
                       alignment: aMenu,
                       child: LiquidGlassLens(
                         style: ArchGlass.menuMorph(
-                            amoled: isAmoledScheme(context)),
+                            dark: isDarkGlass(context)),
                         child: _MorphRows(items: widget.items),
                       ),
                     ),
@@ -288,7 +288,7 @@ class _MorphPageState extends State<_MorphPage> {
                       motion: _morphMotion(),
                       smoothness: 36,
                       style: ArchGlass.menuMorph(
-                          amoled: isAmoledScheme(context)),
+                          dark: isDarkGlass(context)),
                       child: open
                           ? _MorphRows(
                               key: const ValueKey('menu'),

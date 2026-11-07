@@ -60,7 +60,7 @@ Future<void> showDoctorSheet(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: LiquidGlassLens(
         style:
-            ArchGlass.sheet(radius: 28, amoled: isAmoledScheme(context)),
+            ArchGlass.sheet(radius: 28, dark: isDarkGlass(context)),
         child: _DoctorSheet(songRef: songRef, initialPage: initialPage),
       ),
     ),

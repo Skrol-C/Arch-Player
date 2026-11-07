@@ -209,7 +209,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         titleSpacing: 4,
         title: LiquidGlassLens(
           style:
-              ArchGlass.circle(radius: 24, amoled: isAmoledScheme(context)),
+              ArchGlass.circle(radius: 24, dark: isDarkGlass(context)),
           child: IconButton(
             onPressed: () => Navigator.of(context).maybePop(),
             icon: Icon(

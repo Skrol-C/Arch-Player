@@ -24,7 +24,7 @@ Future<void> showUpdateDialog(
   BuildContext context, {
   required UpdateInfo info,
 }) {
-  final amoled = isAmoledScheme(context);
+  final dark = isDarkGlass(context);
   return showGeneralDialog<void>(
     context: context,
     barrierDismissible: !info.forced,
@@ -40,7 +40,7 @@ Future<void> showUpdateDialog(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 320),
           child: LiquidGlassLens(
-            style: ArchGlass.menu(radius: 28, amoled: amoled),
+            style: ArchGlass.menu(radius: 28, dark: dark),
             child: _UpdateBody(info: info),
           ),
         ),

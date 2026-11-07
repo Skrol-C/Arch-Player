@@ -243,7 +243,7 @@ class _MenuShell extends StatelessWidget {
         Positioned.fill(
           child: LiquidGlassLens(
             style: ArchGlass.menuMorphed(morph,
-                amoled: isAmoledScheme(context)),
+                dark: isDarkGlass(context)),
             child: SizedBox.expand(),
           ),
         ),

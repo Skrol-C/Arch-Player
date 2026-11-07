@@ -537,7 +537,7 @@ class _HeroState extends State<_Hero> {
       leading: Padding(
         padding: const EdgeInsets.all(8),
         child: LiquidGlassLens(
-          style: ArchGlass.circle(radius: 24, amoled: isAmoledScheme(context)),
+          style: ArchGlass.circle(radius: 24, dark: isDarkGlass(context)),
           child: IconButton(
             onPressed: widget.onBack,
             icon: Icon(Icons.arrow_back,

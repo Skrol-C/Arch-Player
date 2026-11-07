@@ -140,6 +140,13 @@ double voiceSpacing(String voice) => switch (voice) {
 bool isAmoledScheme(BuildContext context) =>
     Theme.of(context).scaffoldBackgroundColor == amoledBlack;
 
+/// Glass selector: the dark lens recipe applies to EVERY dark
+/// scheme, not just true-black AMOLED. Normal dark mode got the
+/// white frost before this and read as haze; the dark veil reads
+/// over dark gray just as well as over #000.
+bool isDarkGlass(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark;
+
 /// Dark-aware wash: artwork tone pulled toward the page background,
 /// contrast-clamped at 4.5:1 against the page text color. Light pulls
 /// toward paper for ink text; dark pulls toward the scaffold for light

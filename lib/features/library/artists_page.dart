@@ -119,7 +119,7 @@ class _ArtistsPageState extends ConsumerState<ArtistsPage> {
                             // the CustomScrollView this header rides in.
                             child: LiquidGlassLens(
                               style: ArchGlass.trigger(
-                                  amoled: isAmoledScheme(buttonContext)),
+                                  dark: isDarkGlass(buttonContext)),
                               child: SizedBox(
                                 width: 44,
                                 height: 44,

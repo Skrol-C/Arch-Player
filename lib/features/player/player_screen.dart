@@ -509,7 +509,7 @@ class _TopBar extends StatelessWidget {
             alignment: Alignment.centerRight,
             child: LiquidGlassLens(
               style: ArchGlass.circle(
-                  radius: 24, amoled: isAmoledScheme(context)),
+                  radius: 24, dark: isDarkGlass(context)),
               touch: ArchGlass.lensTouch(),
               child: SizedBox(
                 width: 48,

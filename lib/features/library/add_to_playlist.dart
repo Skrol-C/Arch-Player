@@ -91,7 +91,7 @@ Future<void> showAddToPlaylistSheet(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: LiquidGlassLens(
         style: ArchGlass.sheet(
-            radius: 28, amoled: isAmoledScheme(sheetContext)),
+            radius: 28, dark: isDarkGlass(sheetContext)),
         child: SafeArea(
           top: false,
           child: Padding(
