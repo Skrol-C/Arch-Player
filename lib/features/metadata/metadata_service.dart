@@ -1020,23 +1020,9 @@ class MetadataService {
       final out = <TopTrack>[];
       for (final t in list) {
         final m = t as Map;
-        final album = m['album'] as Map?;
         rank++;
-        out.add(
-          TopTrack(
-            rank: (m['rank'] as num?)?.toInt() ?? (1000000 - rank),
-            title: (m['title'] as String?) ?? 'Unknown title',
-            albumTitle: (album?['title'] as String?) ?? '',
-            // XL first: this art goes full-screen in the player.
-            // Medium is a 250px blur blown up to 800px.
-            coverUrl: (album?['cover_xl'] as String?) ??
-                (album?['cover_big'] as String?) ??
-                (album?['cover_medium'] as String?) ??
-                (album?['cover'] as String?),
-            duration: Duration(seconds: (m['duration'] as num?)?.toInt() ?? 0),
-            previewUrl: m['preview'] as String?,
-          ),
-        );
+        out.add(parseDzTopTrack(m, rank,
+            fallbackRank: 1000000 - rank));
       }
       out.sort((a, b) => b.rank.compareTo(a.rank));
       ArchLog.i(
@@ -2180,18 +2166,7 @@ class MetadataService {
             break;
           }
         }
-        out.add(
-          TopTrack(
-            rank: rank,
-            title: (t['name'] as String?)?.trim().isNotEmpty == true
-                ? (t['name'] as String)
-                : 'Unknown title',
-            albumTitle: '',
-            coverUrl: cover.isEmpty ? null : cover,
-            duration: Duration.zero,
-            previewUrl: null,
-          ),
-        );
+        out.add(parseLfmTopTrack(t, rank, artistName, cover));
       }
       if (out.isNotEmpty) {
         ArchLog.i('meta', 'top tracks lastfm fallback: $artistName (${out.length})');
@@ -4470,3 +4445,54 @@ class MetadataService {
     } catch (_) {}
   }
 }
+
+/// Deezer top-track JSON -> TopTrack, pure and unit-tested. Main
+/// artist plus featured contributors in provider order ("A, B, C");
+/// the row's own credit, never the page's. Empty names stay empty
+/// (callers fall back to the page artist) — a missing field is
+/// data, never an error.
+TopTrack parseDzTopTrack(Map m, int rank, {required int fallbackRank}) {
+  final album = m['album'] as Map?;
+  final names = <String>[];
+  final main = (m['artist'] as Map?)?['name'] as String?;
+  if (main != null && main.trim().isNotEmpty) names.add(main.trim());
+  for (final c in (m['contributors'] as List?) ?? const []) {
+    if (c is! Map) continue;
+    final n = (c['name'] as String?)?.trim() ?? '';
+    if (n.isNotEmpty && !names.contains(n)) names.add(n);
+  }
+  return TopTrack(
+    rank: (m['rank'] as num?)?.toInt() ?? fallbackRank,
+    title: (m['title'] as String?) ?? 'Unknown title',
+    albumTitle: (album?['title'] as String?) ?? '',
+    // XL first: this art goes full-screen in the player.
+    // Medium is a 250px blur blown up to 800px.
+    coverUrl: (album?['cover_xl'] as String?) ??
+        (album?['cover_big'] as String?) ??
+        (album?['cover_medium'] as String?) ??
+        (album?['cover'] as String?),
+    duration: Duration(seconds: (m['duration'] as num?)?.toInt() ?? 0),
+    previewUrl: m['preview'] as String?,
+    artist: names.join(', '),
+    contributors: names,
+  );
+}
+
+/// Last.fm top-track JSON -> TopTrack, pure and unit-tested. The
+/// lane carries no per-track credit: the page artist is stamped
+/// explicitly as fallback (visible, not accidental).
+TopTrack parseLfmTopTrack(Map t, int rank, String pageArtist, String cover) {
+  return TopTrack(
+    rank: rank,
+    title: (t['name'] as String?)?.trim().isNotEmpty == true
+        ? (t['name'] as String)
+        : 'Unknown title',
+    albumTitle: '',
+    coverUrl: cover.isEmpty ? null : cover,
+    duration: Duration.zero,
+    previewUrl: null,
+    artist: pageArtist,
+    contributors: pageArtist.isEmpty ? const [] : [pageArtist],
+  );
+}
+

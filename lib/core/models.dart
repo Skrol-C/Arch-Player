@@ -345,6 +345,11 @@ class TrackMusicalInfo {
 
 /// A chart top-track from Deezer. [previewUrl] expires - fetched fresh per
 /// page open, never cached long-term. Everything else caches normally.
+///
+/// [artist] is the track's OWN credit ("A, B, C"): main artist plus
+/// featured contributors in provider order. Empty when the lane
+/// carried no names — callers fall back to the page artist.
+/// [contributors] keeps the split names for role-aware lanes.
 class TopTrack {
   final int rank;
   final String title;
@@ -352,6 +357,8 @@ class TopTrack {
   final String? coverUrl;
   final Duration duration;
   final String? previewUrl;
+  final String artist;
+  final List<String> contributors;
 
   const TopTrack({
     required this.rank,
@@ -360,7 +367,23 @@ class TopTrack {
     this.coverUrl,
     required this.duration,
     this.previewUrl,
+    this.artist = '',
+    this.contributors = const [],
   });
+
+  /// Display credit for an artist page: the track's own artists when
+  /// they add information beyond the page artist, else ''. Single-
+  /// artist rows keep their existing subtitle (album); collabs and
+  /// covers name their names.
+  String creditLine(String pageArtist) {
+    final credit = artist.trim();
+    if (credit.isEmpty) return '';
+    if (_sameName(credit, pageArtist)) return '';
+    return credit;
+  }
+
+  static bool _sameName(String a, String b) =>
+      a.trim().toLowerCase() == b.trim().toLowerCase();
 }
 
 /// Resolved lyrics for one track. [syncedLrc] is LRC text (from SYLT
