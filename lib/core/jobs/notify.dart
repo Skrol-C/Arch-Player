@@ -116,6 +116,10 @@ abstract final class ArchNotify {
           channelDescription: _progressChannel.description,
           ongoing: true,
           onlyAlertOnce: true,
+          // Taps route to Needle but must never dismiss the row:
+          // re-posts only happen on phase ticks, and indeterminate
+          // stretches would leave the shade empty.
+          autoCancel: false,
           showProgress: true,
           maxProgress: 100,
           progress: (clamped * 100).round(),

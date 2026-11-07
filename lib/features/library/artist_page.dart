@@ -428,9 +428,9 @@ class _CollapsedTitle extends StatelessWidget {
     if (logoUrl != null) {
       return CachedNetworkImage(
         imageUrl: logoUrl!,
-        height: 26,
+        height: 32,
         fit: BoxFit.contain,
-        memCacheHeight: 78,
+        memCacheHeight: 96,
         errorWidget: (_, _, _) => _voice(context),
       );
     }
@@ -447,7 +447,7 @@ class _CollapsedTitle extends StatelessWidget {
       style: TextStyle(
         color: Theme.of(context).colorScheme.onSurface,
         fontFamily: voice,
-        fontSize: 17,
+        fontSize: 19,
         fontWeight: FontWeight.w700,
         letterSpacing: voiceSpacing(voice),
       ),
