@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_easy/liquid_glass_easy.dart';
@@ -5,12 +8,14 @@ import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import '../../core/glass.dart';
 import '../../core/log.dart';
 import '../../core/models.dart';
+import '../../core/nav.dart';
 import '../home/home_screen.dart';
 import '../library/library_providers.dart';
 import '../library/library_screen.dart';
 import '../library/song_select.dart' show selectionActiveProvider;
 import '../metadata/metadata_providers.dart';
 import '../needle/needle_hub.dart';
+import '../player/play_guarded.dart' show openPlayer;
 import '../search/search_page.dart';
 import '../player/player_providers.dart';
 import '../player/player_screen.dart';
@@ -72,6 +77,7 @@ class Shell extends ConsumerWidget {
               const PlayerScreen(),
             const _GlassWarmer(),
             const UpdateGate(),
+            const _RouteGate(),
           ],
         ),
       ),
@@ -102,6 +108,59 @@ Future<void> _logMusical(WidgetRef ref, Song song) async {
       );
     }
   } catch (_) {}
+}
+
+/// Cross-entry route gate (notification taps): jobs taps flip the
+/// shell to the Needle tab immediately, even mid-download; media
+/// taps open the full player screen (openPlayer collapses doubles,
+/// and the shell-overlay path makes a second copy impossible).
+/// Invisible, builds nothing. The pending request survives until
+/// consumed, so cold-start taps apply on the first frame.
+class _RouteGate extends ConsumerStatefulWidget {
+  const _RouteGate();
+
+  @override
+  ConsumerState<_RouteGate> createState() => _RouteGateState();
+}
+
+class _RouteGateState extends ConsumerState<_RouteGate> {
+  StreamSubscription<bool>? _mediaTap;
+
+  @override
+  void initState() {
+    super.initState();
+    Nav.request.addListener(_apply);
+    _mediaTap = AudioService.notificationClicked.listen((clicked) {
+      if (clicked) Nav.go('player');
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _apply());
+  }
+
+  void _apply() {
+    final route = Nav.request.value;
+    if (route == null || !mounted) return;
+    if (route == 'needle') {
+      Nav.clear('needle');
+      ref.read(destinationProvider.notifier).state = Destination.needle;
+      ArchLog.i('nav', 'route -> needle (notification)');
+    } else if (route == 'player') {
+      Nav.clear('player');
+      openPlayer(ref, context);
+      ArchLog.i('nav', 'route -> player (notification)');
+    } else {
+      Nav.clear(route);
+    }
+  }
+
+  @override
+  void dispose() {
+    Nav.request.removeListener(_apply);
+    unawaited(_mediaTap?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
 /// One-time shader warmup: paints the menu + sheet + dock lens recipes

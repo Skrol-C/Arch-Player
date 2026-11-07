@@ -7,6 +7,7 @@ import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import 'core/app_prefs.dart';
 import 'core/jobs/notify.dart';
 import 'core/log.dart';
+import 'core/nav.dart';
 import 'core/theme.dart';
 import 'features/needle/needle_core.dart';
 import 'features/metadata/metadata_providers.dart';
@@ -88,6 +89,7 @@ class ArchApp extends ConsumerWidget {
     return MaterialApp(
       title: 'Arch Player',
       debugShowCheckedModeBanner: false,
+      navigatorKey: Nav.key,
       theme: archTheme(),
       darkTheme: archDarkTheme(amoled: mode == AppThemeMode.amoled),
       themeMode: switch (mode) {

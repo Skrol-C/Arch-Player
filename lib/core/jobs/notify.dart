@@ -1,6 +1,7 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../log.dart';
+import '../nav.dart';
 
 /// App notifications, Level 1 (app alive): an ongoing progress
 /// row while Needle pulls run, plus a summary when the queue
@@ -39,13 +40,27 @@ abstract final class ArchNotify {
   static DateTime _lastProgress = DateTime.fromMillisecondsSinceEpoch(0);
   static double _lastFraction = -1;
 
+  /// Payload carried by both queue notifications: taps route to
+  /// the Needle tab (see Nav + the shell's route gate).
+  static const String needlePayload = 'needle';
+
   /// Init once from main, after ArchLog. Never throws.
   static Future<void> init() async {
     try {
       const settings = InitializationSettings(
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
       );
-      await _plugin.initialize(settings: settings);
+      await _plugin.initialize(
+        settings: settings,
+        onDidReceiveNotificationResponse: _onTap,
+      );
+      // Cold start: the tap that launched the app arrives here,
+      // before any widget exists. Stash it; the gate consumes.
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      if ((launch?.didNotificationLaunchApp ?? false) &&
+          launch?.notificationResponse?.payload == needlePayload) {
+        Nav.go('needle');
+      }
       final android =
           _plugin.resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin>();
@@ -56,6 +71,19 @@ abstract final class ArchNotify {
       ArchLog.i('notify', 'ready');
     } catch (e) {
       ArchLog.w('notify', 'init failed: $e');
+    }
+  }
+
+  /// Shade tap: jobs rows open the Needle tab immediately, even
+  /// mid-download. Unknown payloads are ignored, never crash.
+  static void _onTap(NotificationResponse response) {
+    try {
+      if (response.payload == needlePayload) {
+        ArchLog.i('notify', 'tap -> needle');
+        Nav.go('needle');
+      }
+    } catch (e) {
+      ArchLog.w('notify', 'tap failed: $e');
     }
   }
 
@@ -102,6 +130,7 @@ abstract final class ArchNotify {
         title: label,
         body: title,
         notificationDetails: details,
+        payload: needlePayload,
       );
     } catch (e) {
       ArchLog.w('notify', 'progress failed: $e');
@@ -136,6 +165,7 @@ abstract final class ArchNotify {
         title: failed == 0 ? 'Needle done' : 'Needle finished with errors',
         body: body,
         notificationDetails: details,
+        payload: needlePayload,
       );
       ArchLog.i('notify', 'summary: $body');
     } catch (e) {
