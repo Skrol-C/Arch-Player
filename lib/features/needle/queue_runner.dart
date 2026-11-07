@@ -162,24 +162,34 @@ Future<void> _runJob(
         container.invalidate(songsProvider);
         return;
       }
+      // Adopted credit: the provider's own artists win; the queue
+      // artist (search-hit level, or page level from artist pages)
+      // is fallback. Filenames and dedup stay on job.artist.
+      final credit =
+          pulled.artists.trim().isNotEmpty ? pulled.artists.trim() : job.artist;
       queue.update(job.id,
           state: QueueState.done, phase: QueuePhase.publishing, progress: 1);
       ArchLog.i('queue', 'landed ${job.title} via ${provider.id}');
       final catalog = container.read(catalogProvider.notifier);
-      // Re-pull replaces: one entry per recording. The earlier file
+      // Re-pull replaces: one entry per recording. Match on BOTH
+      // the adopted credit and the queue artist: older entries were
+      // filed under page context, and exact-match identity would
+      // otherwise let them pile up as numbered duplicates. The file
       // itself survives for now — Dart has no write access under
-      // scoped storage — but the catalog stops piling up numbered
-      // duplicates, and this is the single place native delete
+      // scoped storage — and this is the single place native delete
       // plugs in later.
-      final prior = catalog.priorFor(job.title, job.artist);
-      if (prior.isNotEmpty) {
-        await catalog.removeIds({for (final p in prior) p.id});
-        ArchLog.i('queue', 'replaced ${prior.length} earlier ${job.title}');
+      final priorIds = {
+        for (final p in catalog.priorFor(job.title, credit)) p.id,
+        for (final p in catalog.priorFor(job.title, job.artist)) p.id,
+      };
+      if (priorIds.isNotEmpty) {
+        await catalog.removeIds(priorIds);
+        ArchLog.i('queue', 'replaced ${priorIds.length} earlier ${job.title}');
       }
       await catalog.record(CatalogEntry(
             id: 'c${DateTime.now().millisecondsSinceEpoch}',
             title: job.title,
-            artist: job.artist,
+            artist: credit,
             album: job.album,
             art: job.art,
             provider: provider.displayName,

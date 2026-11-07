@@ -26,8 +26,55 @@ class PulledTrack {
   final String path;
   final String extId;
   final String format;
-  const PulledTrack(
-      {required this.path, required this.extId, required this.format});
+
+  /// Provider-resolved artist credit ("A, B, C"), mined from the
+  /// availability envelope. Empty when the provider said nothing:
+  /// callers fall back to the queue's artist (hit-level from
+  /// search, page-level from artist pages). Filenames and dedup
+  /// keys stay on the queue artist; only display credit adopts this.
+  final String artists;
+
+  const PulledTrack({
+    required this.path,
+    required this.extId,
+    required this.format,
+    this.artists = '',
+  });
+}
+
+/// Provider-resolved artist credit from an availability envelope:
+/// track's OWN metadata wins, page/query context is the caller's
+/// fallback. Shape-tolerant (extensions disagree on keys):
+/// `artists`/`contributors` lists of strings or {name} maps,
+/// then plain `artist` strings. Empty = nothing usable, never throws.
+String resolvedArtistsOf(dynamic availV) {
+  if (availV is! Map) return '';
+  for (final key in ['artists', 'contributors', 'artist_names', 'performers']) {
+    final v = availV[key];
+    if (v is List) {
+      final names = [
+        for (final e in v)
+          if (_creditName(e).isNotEmpty) _creditName(e),
+      ];
+      if (names.isNotEmpty) return names.join(', ');
+    }
+  }
+  for (final key in ['artist', 'artist_name', 'performer', 'credit']) {
+    final v = availV[key];
+    if (v is String && v.trim().isNotEmpty) return v.trim();
+  }
+  return '';
+}
+
+String _creditName(dynamic e) {
+  if (e is String) return e.trim();
+  if (e is Map) {
+    for (final key in ['name', 'artist', 'title']) {
+      final v = e[key];
+      if (v is String && v.trim().isNotEmpty) return v.trim();
+    }
+  }
+  return '';
 }
 
 /// Scan a landed file into MediaStore (own channel). Best-effort:
@@ -202,6 +249,15 @@ Future<PulledTrack> pullTrack({
   if (trackId.isEmpty) {
     throw const NeedleException('unavailable', 'No provider track id');
   }
+  // Provider-resolved credit: the track's OWN artists, not the page
+  // that queued it. Empty stays empty here; the caller falls back
+  // to the queue artist. Unknown shapes log their keys once so the
+  // next provider gets mapped instead of guessed.
+  final resolvedArtists = resolvedArtistsOf(availV);
+  if (resolvedArtists.isEmpty) {
+    ArchLog.i('needle',
+        'avail without credit keys: ${(availV.keys.map((k) => k.toString()).toList()..sort()).join(',')}');
+  }
   // 2. Stream info (format for the filename; tolerated when absent).
   var format = 'flac';
   if (fns.contains('getDownloadUrl')) {
@@ -249,6 +305,9 @@ Future<PulledTrack> pullTrack({
     final meta = await gatherPullMeta(
       title: title,
       artist: artist,
+      // Lanes keep querying the queue artist (best lookup hit);
+      // the ADOPTED credit below carries the resolved names.
+      resolvedArtist: resolvedArtists,
       album: album ?? '',
       artUrl: artUrl,
       isrc: isrc,
@@ -278,7 +337,11 @@ Future<PulledTrack> pullTrack({
     relPath,
   );
   ArchLog.i('needle', 'pulled ${provider.id}: $landed');
-  return PulledTrack(path: landed, extId: provider.id, format: format);
+  return PulledTrack(
+      path: landed,
+      extId: provider.id,
+      format: format,
+      artists: resolvedArtists);
 }
 
 /// Decrypt when the download result carries a key descriptor
