@@ -414,6 +414,47 @@ class _ArtistPageState extends ConsumerState<ArtistPage>
   }
 }
 
+/// Collapsed toolbar identity: the true wordmark at bar height when
+/// the world has one, else the name in its assigned display voice.
+/// The bar sits on the page wash (not the photo), so ink text and
+/// no shadow. Logo failures fall through to the voice, never blank.
+class _CollapsedTitle extends StatelessWidget {
+  final String name;
+  final String? logoUrl;
+  const _CollapsedTitle({required this.name, this.logoUrl});
+
+  @override
+  Widget build(BuildContext context) {
+    if (logoUrl != null) {
+      return CachedNetworkImage(
+        imageUrl: logoUrl!,
+        height: 26,
+        fit: BoxFit.contain,
+        memCacheHeight: 78,
+        errorWidget: (_, _, _) => _voice(context),
+      );
+    }
+    return _voice(context);
+  }
+
+  Widget _voice(BuildContext context) {
+    final voice = artistVoiceOf(name);
+    return Text(
+      name,
+      textAlign: TextAlign.center,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: Theme.of(context).colorScheme.onSurface,
+        fontFamily: voice,
+        fontSize: 17,
+        fontWeight: FontWeight.w700,
+        letterSpacing: voiceSpacing(voice),
+      ),
+    );
+  }
+}
+
 class _Hero extends StatefulWidget {
   final String name;
   final List<Song> local;
@@ -569,22 +610,18 @@ class _HeroState extends State<_Hero> {
                   ),
                 ),
                 // Collapsed toolbar title fades in as the big name fades out.
+                // Same identity as the hero: the true wordmark when the
+                // world has one, else the name in its assigned voice.
+                // Never the generic fallback.
                 Positioned(
                   top: topPad + 12,
                   left: 64,
                   right: 64,
                   child: Opacity(
                     opacity: collapse,
-                    child: Text(
-                      name,
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onSurface,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    child: _CollapsedTitle(
+                      name: name,
+                      logoUrl: widget.logoUrl,
                     ),
                   ),
                 ),
