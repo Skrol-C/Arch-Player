@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/jobs/job_art.dart';
 import '../../core/jobs/notify.dart';
 import '../../core/log.dart';
 import '../library/library_providers.dart';
@@ -42,6 +43,7 @@ Future<void> runQueue(ProviderContainer container) async {
   } finally {
     _running = false;
     await ArchNotify.queueSummary(landed: landed, failed: failed);
+    await JobArt.prune();
   }
 }
 
@@ -88,6 +90,10 @@ Future<void> _runJob(
   }
 
   var attempt = job.attempt;
+  // Shade art, resolved once per job (not per progress tick):
+  // remote cover downloads here, then every progress update
+  // reuses the local file. Null stays text-only, never blocks.
+  final artPath = await JobArt.resolve(job.art, job.id);
   while (true) {
     if (!container.read(downloadQueueProvider).any((j) => j.id == job.id)) {
       return;
@@ -145,6 +151,7 @@ Future<void> _runJob(
             position: (finished + 1).clamp(1, rows.length.clamp(1, 999)),
             total: rows.length.clamp(1, 999),
             fraction: progress,
+            artPath: artPath,
           ));
         },
       );

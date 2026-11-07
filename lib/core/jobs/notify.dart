@@ -62,11 +62,14 @@ abstract final class ArchNotify {
   /// Ongoing queue progress. Throttled to one update per second
   /// (or a 5% jump): the runner calls this on every phase tick
   /// and the notifier decides what the shade actually shows.
+  /// `artPath` is a local file (see JobArt): shown as the row's
+  /// large icon when present, text-only otherwise.
   static Future<void> queueProgress({
     required String title,
     required int position,
     required int total,
     required double fraction,
+    String? artPath,
   }) async {
     if (!_ready) return;
     final now = DateTime.now();
@@ -88,6 +91,9 @@ abstract final class ArchNotify {
           showProgress: true,
           maxProgress: 100,
           progress: (clamped * 100).round(),
+          largeIcon: artPath == null
+              ? null
+              : FilePathAndroidBitmap(artPath),
         ),
       );
       final label = total > 1 ? 'Pulling $position of $total' : 'Pulling';
