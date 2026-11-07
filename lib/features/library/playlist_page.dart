@@ -430,13 +430,49 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
               ),
               const SizedBox(height: 4),
               Text(
-                '${widget.providerName} · ${tracks.length} track${tracks.length == 1 ? '' : 's'}'
-                '${ownedCount > 0 ? ' · $ownedCount yours' : ''}',
+                '${widget.providerName} · ${tracks.length} track${tracks.length == 1 ? '' : 's'}',
                 style: TextStyle(
                     color:
                         Theme.of(context).colorScheme.onSurfaceVariant,
                     fontSize: 13),
               ),
+              // Playlist creator: tappable into their artist page,
+              // like the album grammar's artist line.
+              if (widget.kind == 'playlist' &&
+                  widget.artist.trim().isNotEmpty) ...[
+                const SizedBox(height: 6),
+                GestureDetector(
+                  onTap: () =>
+                      ArtistPage.openIfAbsent(context, widget.artist.trim()),
+                  child: Text(
+                    'By ${widget.artist.trim()}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: archPink,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+              // Ownership chips: how much of this collection is
+              // already yours. Full set reads pink, partial neutral.
+              if (ownedCount > 0) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _metaChip(
+                      context,
+                      '$ownedCount of ${tracks.length} owned',
+                      pink: ownedCount == tracks.length,
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 16),
               if (widget.kind == 'album') _albumMeta(context),
               Row(
@@ -541,7 +577,17 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
                       ),
                     )
                   : _thumbFallback(context),
-              title: Text(t.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              // Unowned rows read second-class (dimmed) but keep
+              // full art and tap-to-preview: browsable, audible.
+              title: Text(
+                t.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurfaceVariant),
+              ),
               subtitle: Text(
                 t.artists.isEmpty ? 'Unknown artist' : t.artists,
                 maxLines: 1,
@@ -631,21 +677,25 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
     );
   }
 
-  Widget _metaChip(BuildContext context, String text) {
+  Widget _metaChip(BuildContext context, String text, {bool pink = false}) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-            color: Theme.of(context)
-                .colorScheme
-                .onSurface
-                .withValues(alpha: 0.16)),
+            color: pink
+                ? archPink.withValues(alpha: 0.6)
+                : Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.16)),
       ),
       child: Text(
         text,
         style: TextStyle(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          color: pink
+              ? archPink
+              : Theme.of(context).colorScheme.onSurfaceVariant,
           fontSize: 11,
           fontWeight: FontWeight.w700,
         ),

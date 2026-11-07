@@ -17,6 +17,7 @@ import '../../core/theme.dart';
 import '../library/artist_page.dart';
 import '../library/library_providers.dart';
 import '../library/album_page.dart' show AlbumPage;
+import '../library/playlist_page.dart' show PlaylistPage;
 import '../needle/calling.dart';
 import '../needle/extension.dart';
 import '../needle/extensions.dart';
@@ -1234,6 +1235,36 @@ class _RowState extends ConsumerState<_Row> {
     }
   }
 
+  String _providerName(String pid) {
+    for (final p in ref.read(installedExtensionsProvider)) {
+      if (p.id == pid) return p.displayName;
+    }
+    return pid.isEmpty ? 'provider' : pid;
+  }
+
+  Future<void> _openPlaylist() async {
+    final hit = widget.hit;
+    if (hit.id.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Nothing playable in ${hit.name}')),
+        );
+      }
+      return;
+    }
+    HapticFeedback.selectionClick();
+    PlaylistPage.open(
+      context,
+      providerId: hit.providerId,
+      providerName: _providerName(hit.providerId),
+      id: hit.id,
+      name: hit.name,
+      art: hit.art,
+      kind: 'playlist',
+      artist: hit.artists,
+    );
+  }
+
   Future<void> _onTap() async {
     final hit = widget.hit;
     if (hit.kind == 'artist') {
@@ -1242,7 +1273,13 @@ class _RowState extends ConsumerState<_Row> {
       }
       return;
     }
-    if (hit.kind == 'album' || hit.kind == 'playlist') {
+    // Remote playlists open as a full page (art, creator, owned
+    // chips, per-row preview/pull) — never inline.
+    if (hit.kind == 'playlist') {
+      await _openPlaylist();
+      return;
+    }
+    if (hit.kind == 'album') {
       setState(() => _expanded = !_expanded);
       HapticFeedback.selectionClick();
       return;
@@ -1431,7 +1468,7 @@ class _RowState extends ConsumerState<_Row> {
             onTap: _onTap,
           ),
         ),
-        if (_expanded && (hit.kind == 'album' || hit.kind == 'playlist'))
+        if (_expanded && hit.kind == 'album')
           _CollectionTracks(
             hit: hit,
             downloaders: widget.downloaders,
@@ -1476,9 +1513,9 @@ class _RowState extends ConsumerState<_Row> {
   Future<void> _openMenu(BuildContext btnContext) async {
     final hit = widget.hit;
     // Song page opens for tracks: owned resolves to the library
-    // song, remote carries provider facts and adapts. Albums and
-    // playlists expand inline instead - their titles must never
-    // false-match a same-named song.
+    // song, remote carries provider facts and adapts. Albums expand
+    // inline instead - their titles must never false-match a
+    // same-named song. Playlists open as a full page by id.
     final isTrack = hit.kind == 'track';
     final isAlbum = hit.kind == 'album';
     final owned = isTrack
@@ -1534,6 +1571,13 @@ class _RowState extends ConsumerState<_Row> {
               subtitle: hit.name,
               value: 'album',
             ),
+          if (hit.kind == 'playlist')
+            MenuAction(
+              icon: Icons.queue_music_rounded,
+              label: 'Open playlist',
+              subtitle: hit.name,
+              value: 'playlist',
+            ),
           MenuAction(
             icon: CupertinoIcons.cloud_download,
             label: 'Download',
@@ -1562,6 +1606,8 @@ class _RowState extends ConsumerState<_Row> {
       Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => AlbumPage(album: album)),
       );
+    } else if (value == 'playlist' && hit.kind == 'playlist') {
+      await _openPlaylist();
     } else if (value == 'pull') {
       _pull();
     } else if (value == 'artist') {
@@ -1572,8 +1618,9 @@ class _RowState extends ConsumerState<_Row> {
   }
 }
 
-/// Inline album/playlist track list via the metadata provider's
-/// getAlbum/getPlaylist entry. Explicit loading/error/empty/data.
+/// Inline album track list via the metadata provider's getAlbum
+/// entry. Playlists open as a full page instead. Explicit
+/// loading/error/empty/data.
 class _CollectionTracks extends ConsumerStatefulWidget {
   final _Hit hit;
   final List<InstalledExtension> downloaders;
