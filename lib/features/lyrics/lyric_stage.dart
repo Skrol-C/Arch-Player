@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -682,12 +681,11 @@ class _PopWord extends StatelessWidget {
         child: landed(),
       );
     }
-    // Held notes glow and float for the hold, both fading in and
-    // out. One tween per hold (one active at a time); after it the
-    // word rests plain and static.
+    // Held notes glow, fading in and out across the hold. The
+    // word itself stays planted; only the light moves. One tween
+    // per hold (one active at a time); after it the word rests
+    // plain and static.
     if (holding) {
-      // Two gentle bobs across the hold, never more.
-      final cycles = (holdMs / 2000).clamp(1, 2).toDouble();
       return TweenAnimationBuilder<double>(
         key: const ValueKey('hold'),
         tween: Tween(begin: 0, end: 1),
@@ -697,22 +695,19 @@ class _PopWord extends StatelessWidget {
           final fadeIn = (p / 0.15).clamp(0.0, 1.0);
           final fadeOut = ((1 - p) / 0.25).clamp(0.0, 1.0);
           final glow = fadeIn < fadeOut ? fadeIn : fadeOut;
-          return Transform.translate(
-            offset: Offset(0, 3 * math.sin(p * cycles * 2 * math.pi)),
-            child: Text(
-              text,
-              style: _style(archPink, 22).copyWith(
-                shadows: [
-                  const Shadow(
-                      color: Colors.black38,
-                      blurRadius: 6,
-                      offset: Offset(0, 2)),
-                  Shadow(
-                    color: archPink.withValues(alpha: 0.9 * glow),
-                    blurRadius: 4 + 10 * glow,
-                  ),
-                ],
-              ),
+          return Text(
+            text,
+            style: _style(archPink, 22).copyWith(
+              shadows: [
+                const Shadow(
+                    color: Colors.black38,
+                    blurRadius: 6,
+                    offset: Offset(0, 2)),
+                Shadow(
+                  color: archPink.withValues(alpha: 0.9 * glow),
+                  blurRadius: 4 + 10 * glow,
+                ),
+              ],
             ),
           );
         },
