@@ -176,54 +176,112 @@ Future<List<SongAnnotation>> geniusAnnotationsFor({
   }
 }
 
+/// Primary artist credit: the first name before any collaboration
+/// split (`,`, `&`, `x`, `feat.`, `featuring`, `with`). Search
+/// backends match single artists far better than full credit
+/// strings. Pure: unit-tested.
+String geniusPrimaryArtist(String artist) {
+  var a = artist.trim();
+  for (final sep in [',', '&']) {
+    final i = a.indexOf(sep);
+    if (i > 0) a = a.substring(0, i).trim();
+  }
+  final m = RegExp(r'\s+(?:feat\.?|featuring|with|x)\s+', caseSensitive: false)
+      .firstMatch(a);
+  if (m != null) a = a.substring(0, m.start).trim();
+  return a;
+}
+
+/// Strip trailing version markers: parenthesized/bracketed album
+/// versions, remasters, live takes, demos, edits, mixes. Keeps
+/// leading/embedded parens (they may be the actual title) and
+/// feat. credits (they aid matching). Pure: unit-tested.
+String geniusStrippedTitle(String title) {
+  final t = title.trim();
+  final m = RegExp(r'\s*[\(\[](.*?[\)\]])\s*$', caseSensitive: false)
+      .firstMatch(t);
+  if (m == null) return t;
+  final inner = (m.group(1) ?? '').toLowerCase();
+  if (!RegExp(
+          r'version|remaster|live|demo|acoustic|single|edit\b|mix\b|dub|instrumental|karaoke|sped\s*up|slowed|reverb|anniversary|deluxe|expanded')
+      .hasMatch(inner)) {
+    return t;
+  }
+  return t.substring(0, m.start).trim();
+}
+
 Future<String> _geniusSongId({
   required String title,
   required String artist,
   required int durationSecs,
   required String token,
 }) async {
-  final q = '$title $artist'.trim();
-  if (q.isEmpty) return '';
-  try {
-    final res = await http.get(
-      Uri.parse('https://api.genius.com/search').replace(queryParameters: {
-        'q': q,
-        'per_page': '5',
-      }),
-      headers: {'Authorization': 'Bearer $token'},
-    ).timeout(const Duration(seconds: 15));
-    if (res.statusCode == 401 || res.statusCode == 403) {
-      ArchLog.w('genius', 'unauthorized (bad token)');
-      return '';
-    }
-    if (res.statusCode != 200) return '';
-    final hits = ((jsonDecode(res.body) as Map?)?['response'] as Map?)?['hits'];
-    if (hits is! List) return '';
-    String best = '';
-    var bestScore = -1;
-    for (final h in hits) {
-      if (h is! Map || h['type'] != 'song') continue;
-      final r = h['result'];
-      if (r is! Map) continue;
-      final id = (r['id']?.toString()) ?? '';
-      if (id.isEmpty) continue;
-      final name = (r['title'] as String?) ?? '';
-      final an = (r['primary_artist'] as Map?)?['name'] as String? ??
-          (r['artist_names'] as String?) ??
-          '';
-      if (normTitle(name) != normTitle(title)) continue;
-      if (!artistsOverlap(an, artist)) continue;
-      var score = 2;
-      // Genius search carries no durations: title+artist is the match.
-      if (score > bestScore) {
-        bestScore = score;
-        best = id;
+  final primary = geniusPrimaryArtist(artist);
+  final stripped = geniusStrippedTitle(title);
+  // Rung order: most specific first, relaxing only on misses.
+  // Artist overlap still gates every rung, so a stripped query
+  // can't land on someone else's track.
+  final rungs = <String, String>{
+    if (primary.isNotEmpty && stripped.isNotEmpty)
+      '$stripped $primary': 'primary+stripped',
+    if (primary.isNotEmpty && title.trim().isNotEmpty)
+      '$title $primary': 'primary+full',
+    if (stripped != title.trim() && artist.trim().isNotEmpty)
+      '$stripped $artist': 'full+stripped',
+    if (title.trim().isNotEmpty && artist.trim().isNotEmpty)
+      '$title $artist': 'full+full',
+  };
+  for (final entry in rungs.entries) {
+    final q = entry.key.trim();
+    if (q.isEmpty) continue;
+    try {
+      final res = await http.get(
+        Uri.parse('https://api.genius.com/search').replace(queryParameters: {
+          'q': q,
+          'per_page': '5',
+        }),
+        headers: {'Authorization': 'Bearer $token'},
+      ).timeout(const Duration(seconds: 15));
+      if (res.statusCode == 401 || res.statusCode == 403) {
+        ArchLog.w('genius', 'unauthorized (bad token)');
+        return '';
       }
+      if (res.statusCode != 200) continue;
+      final hits =
+          ((jsonDecode(res.body) as Map?)?['response'] as Map?)?['hits'];
+      if (hits is! List) continue;
+      String best = '';
+      var bestScore = -1;
+      for (final h in hits) {
+        if (h is! Map || h['type'] != 'song') continue;
+        final r = h['result'];
+        if (r is! Map) continue;
+        final id = (r['id']?.toString()) ?? '';
+        if (id.isEmpty) continue;
+        final name = (r['title'] as String?) ?? '';
+        final an = (r['primary_artist'] as Map?)?['name'] as String? ??
+            (r['artist_names'] as String?) ??
+            '';
+        if (normTitle(name) != normTitle(title)) continue;
+        if (!artistsOverlap(an, artist)) continue;
+        var score = 2;
+        // Genius search carries no durations: title+artist is the match.
+        if (score > bestScore) {
+          bestScore = score;
+          best = id;
+        }
+      }
+      if (best.isNotEmpty) {
+        if (entry.value != 'full+full') {
+          ArchLog.i('genius', 'matched via ${entry.value} rung');
+        }
+        return best;
+      }
+    } catch (_) {
+      continue;
     }
-    return best;
-  } catch (_) {
-    return '';
   }
+  return '';
 }
 
 Future<List<SongAnnotation>> _geniusReferents(

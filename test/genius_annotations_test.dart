@@ -77,6 +77,20 @@ void main() {
     expect(images.first.src, 'https://imgs.genius.com/x.jpg');
   });
 
+  test('query shapers split credits and versions', () {
+    expect(geniusPrimaryArtist('A\$AP Rocky, Joe Fox, Kanye West'),
+        'A\$AP Rocky');
+    expect(geniusPrimaryArtist('Ellie Goulding & Juice WRLD'),
+        'Ellie Goulding');
+    expect(geniusPrimaryArtist('Drake feat. Tems'), 'Drake');
+    expect(geniusPrimaryArtist('Beyoncé'), 'Beyoncé');
+    expect(geniusStrippedTitle('You Da One (Album Version)'),
+        'You Da One');
+    expect(geniusStrippedTitle('Blinding Lights'), 'Blinding Lights');
+    expect(geniusStrippedTitle('One Train (feat. Kendrick Lamar)'),
+        'One Train (feat. Kendrick Lamar)');
+  });
+
   test('fragments match their lyric line', () {
     final anns = [
       const SongAnnotation(
