@@ -818,9 +818,9 @@ class MetadataService {
           final attrs =
               resources[sid] is Map ? resources[sid]['attributes'] : null;
           if (attrs is! Map) continue;
-          final an = (attrs['artist_name'] as String?) ?? '';
+          final an = (attrs['artist_name'] as String?) ?? (attrs['artistName'] as String?) ?? '';
           final nm = (attrs['name'] as String?) ?? '';
-          final dd = (attrs['duration_in_millis'] as num?)?.toInt() ?? 0;
+          final dd = (attrs['duration_in_millis'] as num?)?.toInt() ?? (attrs['durationInMillis'] as num?)?.toInt() ?? 0;
           probe.write(
               '[$nm / $an ${dd ~/ 1000}s t=${normTitle(nm) == normTitle(title)} a=${artistsOverlap(an, artist)}] ');
           n++;
@@ -4753,15 +4753,19 @@ String zarzPickSongId(
     final id = (s['id'] as String?) ?? '';
     if (id.trim().isEmpty) continue;
     // Attributes ride the data items; the resources map is the
-    // fallback (its entries can be sparse: name present, artist
-    // and duration absent — which reads as a total miss).
+    // fallback (its entries can be sparse). Apple speaks camelCase
+    // here (artistName/durationInMillis); snake_case accepted too.
     final resAttrs =
         resources[id] is Map ? resources[id]['attributes'] : null;
     final attrs = s['attributes'] is Map ? s['attributes'] : resAttrs;
     if (attrs is! Map) continue;
     final name = (attrs['name'] as String?) ?? '';
-    final an = (attrs['artist_name'] as String?) ?? '';
-    final durMs = (attrs['duration_in_millis'] as num?)?.toInt() ?? 0;
+    final an = (attrs['artist_name'] as String?) ??
+        (attrs['artistName'] as String?) ??
+        '';
+    final durMs = (attrs['duration_in_millis'] as num?)?.toInt() ??
+        (attrs['durationInMillis'] as num?)?.toInt() ??
+        0;
     final durSecs = durMs ~/ 1000;
     if (normTitle(name) != normTitle(title)) continue;
     if (!artistsOverlap(an, artist)) continue;

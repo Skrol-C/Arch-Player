@@ -42,15 +42,15 @@ void main() {
         'a1': {
           'attributes': {
             'name': 'Blinding Lights',
-            'artist_name': 'The Weeknd',
-            'duration_in_millis': 200000,
+            'artistName': 'The Weeknd',
+            'durationInMillis': 200000,
           },
         },
         'b2': {
           'attributes': {
             'name': 'Blinding Lights',
-            'artist_name': 'The Weeknd',
-            'duration_in_millis': 240000,
+            'artistName': 'The Weeknd',
+            'durationInMillis': 240000,
           },
         },
       };
@@ -131,8 +131,8 @@ void main() {
         'id': 'a1',
         'attributes': {
           'name': 'Blinding Lights',
-          'artist_name': 'The Weeknd',
-          'duration_in_millis': 200000,
+          'artistName': 'The Weeknd',
+          'durationInMillis': 200000,
         },
       },
     ];
