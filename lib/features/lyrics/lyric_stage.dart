@@ -599,8 +599,9 @@ class _PopWord extends StatelessWidget {
   /// resolves inside a typical word window.
   static const popMs = 450;
 
-  /// Holds at least this long earn the sustain glow.
-  static const holdThresholdMs = 1200;
+  /// Holds at least this long earn the sustain glow, which lasts
+  /// for the hold.
+  static const holdThresholdMs = 1000;
 
   const _PopWord({
     super.key,
