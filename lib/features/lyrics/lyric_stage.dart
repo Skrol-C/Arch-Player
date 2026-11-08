@@ -41,11 +41,19 @@ class LyricStage extends ConsumerStatefulWidget {
   /// engages; otherwise it parses [syncedLrc] exactly as before.
   final String? wordTimings;
 
+  /// Annotated line indexes (see matchAnnotationLines): a small
+  /// marker rides under those rows; taps open the annotation
+  /// sheet. Null callback = no markers anywhere.
+  final Set<int> annotatedLines;
+  final void Function(int lineIndex)? onAnnotationTap;
+
   const LyricStage(
       {super.key,
       required this.syncedLrc,
       required this.offset,
-      this.wordTimings});
+      this.wordTimings,
+      this.annotatedLines = const {},
+      this.onAnnotationTap});
 
   @override
   ConsumerState<LyricStage> createState() => _LyricStageState();
@@ -338,6 +346,10 @@ class _LyricStageState extends ConsumerState<LyricStage> {
               child: row,
             );
           }
+          // Annotated rows carry a marker under the line: tap opens
+          // the Genius sheet; the line itself keeps its seek tap.
+          final annotated = widget.annotatedLines.contains(i) &&
+              widget.onAnnotationTap != null;
           // AnimatedSize: row boxes glide between states instead of
           // snapping, so the scroll target never jumps mid-flight.
           // Layout moves; painting follows; one continuous motion.
@@ -349,7 +361,16 @@ class _LyricStageState extends ConsumerState<LyricStage> {
                   : const Duration(milliseconds: 280),
               curve: Curves.easeOutCubic,
               alignment: Alignment.topCenter,
-              child: row,
+              child: annotated
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        row,
+                        _AnnotationMark(
+                            onTap: () => widget.onAnnotationTap!(i)),
+                      ],
+                    )
+                  : row,
             ),
           );
         },
@@ -365,6 +386,34 @@ class _LyricStageState extends ConsumerState<LyricStage> {
   void _seek(Duration at) {
     final handler = ref.read(audioHandlerProvider);
     playGuarded(context, () => handler.seek(at));
+  }
+}
+
+/// Annotation affordance: a small centered mark under annotated
+/// lines. Own tap target (opens the sheet); the line keeps seek.
+class _AnnotationMark extends StatelessWidget {
+  final VoidCallback onTap;
+  const _AnnotationMark({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: Container(
+        margin: const EdgeInsets.only(top: 2, bottom: 6),
+        padding: const EdgeInsets.all(7),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(
+              color: archPink.withValues(alpha: 0.55), width: 1.2),
+        ),
+        child: const Icon(Icons.info_outline_rounded,
+            color: archPink, size: 13),
+      ),
+    );
   }
 }
 

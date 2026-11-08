@@ -111,6 +111,8 @@ flutter:
     - assets/providers/amazon_music.svg
     - assets/providers/amazon_music.png
     - assets/providers/soundcloud.svg
+    # Genius wordmark (user-sourced SVG): annotation sheet brand tile.
+    - assets/providers/genius.svg
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

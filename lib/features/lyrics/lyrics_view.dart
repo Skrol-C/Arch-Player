@@ -1,11 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
 import '../../core/theme.dart';
+import '../annotations/annotation_sheet.dart';
+import '../annotations/annotations_providers.dart';
+import '../annotations/genius_service.dart';
 import '../metadata/lyrics_providers.dart';
 import '../player/player_providers.dart';
 import 'lyric_stage.dart';
+import 'word_lyrics.dart';
 
 /// Inline lyrics filling the player below the transport. Synced
 /// lines render on our own stage (sweep fill, handoff motion,
@@ -47,6 +53,9 @@ class _LyricsSlotState extends ConsumerState<LyricsSlot> {
                   syncedLrc: doc.syncedLrc!,
                   offset: Duration.zero,
                   wordTimings: doc.wordTimings,
+                  annotatedLines: _annotatedLines(ref, song, doc),
+                  onAnnotationTap: (i) =>
+                      _openAnnotation(context, ref, song, doc, i),
                 ),
               ),
               _sourceLine(doc),
@@ -77,6 +86,39 @@ class _LyricsSlotState extends ConsumerState<LyricsSlot> {
         return _note(context, 'No lyrics for this track yet.');
       },
     );
+  }
+
+  /// Stage line texts, derived exactly the way the stage derives
+  /// them (word timings first, else LRC, else plain), so matched
+  /// annotation indexes line up with rendered rows.
+  List<String> _stageLines(LyricDoc doc) {
+    final w = doc.wordTimings != null
+        ? documentFromWordTimings(doc.wordTimings)?.lines
+        : null;
+    if (w != null && w.isNotEmpty) return [for (final l in w) l.text];
+    final src = doc.syncedLrc ?? doc.plain ?? '';
+    return [
+      for (final l in src.split('\n'))
+        if (l.trim().isNotEmpty) l.trim(),
+    ];
+  }
+
+  /// Annotated line indexes for the stage markers. Empty until the
+  /// annotations lane resolves; misses leave every row unmarked.
+  Set<int> _annotatedLines(WidgetRef ref, Song song, LyricDoc doc) {
+    final items = ref.watch(songAnnotationsProvider(song.id)).value ?? const [];
+    if (items.isEmpty) return const {};
+    return matchAnnotationLines(_stageLines(doc), items).keys.toSet();
+  }
+
+  void _openAnnotation(
+      BuildContext context, WidgetRef ref, Song song, LyricDoc doc, int line) {
+    final items = ref.read(songAnnotationsProvider(song.id)).value ?? const [];
+    if (items.isEmpty) return;
+    final at = matchAnnotationLines(_stageLines(doc), items)[line];
+    if (at == null || at < 0 || at >= items.length) return;
+    unawaited(showAnnotationSheet(context,
+        annotation: items[at], songTitle: song.title));
   }
 
   Widget _sourceLine(LyricDoc doc) {

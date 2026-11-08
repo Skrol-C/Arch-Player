@@ -12,3 +12,6 @@ const audioDbApiKey = 'PASTE_KEY_HERE';
 // tempo + key_of + open_key for harmonic ordering. Empty = lane stays
 // quiet; embedded tags still resolve where present.
 const getSongBpmApiKey = 'PASTE_KEY_HERE';
+// Genius client access token (https://genius.com/api-clients) - feeds
+// per-line annotations in the player. Empty = lane stays quiet.
+const geniusAccessToken = 'PASTE_KEY_HERE';
