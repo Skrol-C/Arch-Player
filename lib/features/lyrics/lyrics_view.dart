@@ -93,16 +93,19 @@ class _LyricsSlotState extends ConsumerState<LyricsSlot> {
   }
 
   /// Translation visibility: per the display setting, defaulting
-  /// to showing only when the translation language differs from
-  /// the device language. Untitled languages always show.
+  /// to showing when the translation targets the device language
+  /// (translations exist to be read: a matching target language
+  /// means it's meant for you) or carries no language tag.
   bool _showTranslation(WidgetRef ref, LyricDoc? doc) {
     if (doc == null || !doc.hasTranslation) return false;
     final mode = ref.watch(translationModeProvider);
     return switch (mode) {
       TransMode.always => true,
       TransMode.off => false,
-      TransMode.auto => _deviceLang() !=
-          doc.translationLang.trim().toLowerCase().split(RegExp(r'[-_]')).first,
+      TransMode.auto => _deviceLang().isEmpty ||
+          doc.translationLang.trim().isEmpty ||
+          doc.translationLang.trim().toLowerCase().split(RegExp(r'[-_]')).first ==
+              _deviceLang(),
     };
   }
 
