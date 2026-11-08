@@ -231,9 +231,11 @@ Future<String> _geniusSongId({
     if (title.trim().isNotEmpty && artist.trim().isNotEmpty)
       '$title $artist': 'full+full',
   };
+  final tried = <String>[];
   for (final entry in rungs.entries) {
     final q = entry.key.trim();
     if (q.isEmpty) continue;
+    tried.add('${entry.value}:"$q"');
     try {
       final res = await http.get(
         Uri.parse('https://api.genius.com/search').replace(queryParameters: {
@@ -281,6 +283,7 @@ Future<String> _geniusSongId({
       continue;
     }
   }
+  ArchLog.i('genius', 'miss: no id (${tried.join(' | ')})');
   return '';
 }
 
