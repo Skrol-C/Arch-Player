@@ -192,12 +192,25 @@ String geniusPrimaryArtist(String artist) {
   return a;
 }
 
-/// Strip trailing version markers: parenthesized/bracketed album
-/// versions, remasters, live takes, demos, edits, mixes. Keeps
-/// leading/embedded parens (they may be the actual title) and
-/// feat. credits (they aid matching). Pure: unit-tested.
+/// Strip trailing version markers AND feature credits: those are
+/// the two things that most often break a search query. Parentheses
+/// that are the actual title stay. Pure: unit-tested.
 String geniusStrippedTitle(String title) {
-  final t = title.trim();
+  var t = title.trim();
+  // Feature clauses: parenthesized/bracketed anywhere, then a
+  // trailing bare form ("Song feat. X").
+  t = t
+      .replaceAll(
+        RegExp(r'\s*[\(\[]\s*(feat\.?|ft\.?|featuring|with)\b[^\)\]]*[\)\]]',
+            caseSensitive: false),
+        '',
+      )
+      .trim();
+  final bare = RegExp(r'\s+(?:feat\.?|ft\.?|featuring)\s+.*$',
+          caseSensitive: false)
+      .firstMatch(t);
+  if (bare != null) t = t.substring(0, bare.start).trim();
+  // Trailing version markers: album versions, remasters, live.
   final m = RegExp(r'\s*[\(\[](.*?[\)\]])\s*$', caseSensitive: false)
       .firstMatch(t);
   if (m == null) return t;
@@ -219,23 +232,24 @@ Future<String> _geniusSongId({
   final primary = geniusPrimaryArtist(artist);
   final stripped = geniusStrippedTitle(title);
   // Rung order: most specific first, relaxing only on misses.
-  // Artist overlap still gates every rung, so a stripped query
-  // can't land on someone else's track.
-  final rungs = <String, String>{
+  // A LIST (not a map): identical keys used to collapse silently,
+  // which is how the stripped rung vanished for feat.-titled songs.
+  final rungs = <(String, String)>[
     if (primary.isNotEmpty && stripped.isNotEmpty)
-      '$stripped $primary': 'primary+stripped',
+      ('$stripped $primary', 'primary+stripped'),
     if (primary.isNotEmpty && title.trim().isNotEmpty)
-      '$title $primary': 'primary+full',
+      ('$title $primary', 'primary+full'),
     if (stripped != title.trim() && artist.trim().isNotEmpty)
-      '$stripped $artist': 'full+stripped',
+      ('$stripped $artist', 'full+stripped'),
     if (title.trim().isNotEmpty && artist.trim().isNotEmpty)
-      '$title $artist': 'full+full',
-  };
+      ('$title $artist', 'full+full'),
+  ];
   final tried = <String>[];
-  for (final entry in rungs.entries) {
-    final q = entry.key.trim();
-    if (q.isEmpty) continue;
-    tried.add('${entry.value}:"$q"');
+  final seen = <String>{};
+  for (final rung in rungs) {
+    final q = rung.$1.trim();
+    if (q.isEmpty || !seen.add(q)) continue;
+    tried.add('${rung.$2}:"$q"');
     try {
       final res = await http.get(
         Uri.parse('https://api.genius.com/search').replace(queryParameters: {
@@ -274,8 +288,8 @@ Future<String> _geniusSongId({
         }
       }
       if (best.isNotEmpty) {
-        if (entry.value != 'full+full') {
-          ArchLog.i('genius', 'matched via ${entry.value} rung');
+        if (rung.$2 != 'full+full') {
+          ArchLog.i('genius', 'matched via ${rung.$2} rung');
         }
         return best;
       }

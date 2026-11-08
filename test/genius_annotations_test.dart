@@ -87,8 +87,12 @@ void main() {
     expect(geniusStrippedTitle('You Da One (Album Version)'),
         'You Da One');
     expect(geniusStrippedTitle('Blinding Lights'), 'Blinding Lights');
+    // Feature credits die in the query: they broke real searches.
     expect(geniusStrippedTitle('One Train (feat. Kendrick Lamar)'),
-        'One Train (feat. Kendrick Lamar)');
+        'One Train');
+    expect(geniusStrippedTitle('Jukebox Joints (feat. Joe Fox & Kanye West)'),
+        'Jukebox Joints');
+    expect(geniusStrippedTitle('Song feat. Someone'), 'Song');
   });
 
   test('fragments match their lyric line', () {
