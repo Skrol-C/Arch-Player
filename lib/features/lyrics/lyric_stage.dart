@@ -102,7 +102,7 @@ class _LyricStageState extends ConsumerState<LyricStage> {
     }
     // Blank timestamped lines carry no words; dropping them never
     // loses information (gaps are read from timing, not blanks).
-    _lines = [
+    final base = [
       for (final l in lines)
         if (l.text.trim().isNotEmpty) l,
     ];
@@ -115,20 +115,24 @@ class _LyricStageState extends ConsumerState<LyricStage> {
           .map((l) => l.trim())
           .where((l) => l.isNotEmpty)
           .toList();
-      if (rows.length == _lines.length) {
+      if (rows.length == base.length) {
         _lines = [
-          for (var i = 0; i < _lines.length; i++)
+          for (var i = 0; i < base.length; i++)
             LyricLine(
-              start: _lines[i].start,
-              text: _lines[i].text,
-              end: _lines[i].end,
+              start: base[i].start,
+              text: base[i].text,
+              end: base[i].end,
               translation: _stripLrcStamp(rows[i]).isEmpty
                   ? null
                   : _stripLrcStamp(rows[i]),
-              words: _lines[i].words,
+              words: base[i].words,
             ),
         ];
+      } else {
+        _lines = base;
       }
+    } else {
+      _lines = base;
     }
   }
 
