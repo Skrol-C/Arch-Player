@@ -411,6 +411,15 @@ class LyricDoc {
   /// ONLY — no container holds word timings, so this never embeds.
   final String? wordTimings;
 
+  /// Translated lines as timestamped LRC, aligned line-for-line
+  /// with the main synced text. Display + cache ONLY, never
+  /// embedded. Shown per the translation display setting.
+  final String? translatedLrc;
+
+  /// BCP-47-ish language tag of [translatedLrc] (`en`, `es`, ...),
+  /// from the provider. Empty when unknown.
+  final String translationLang;
+
   const LyricDoc({
     this.plain,
     this.syncedLrc,
@@ -418,9 +427,13 @@ class LyricDoc {
     this.instrumental = false,
     this.picked = false,
     this.wordTimings,
+    this.translatedLrc,
+    this.translationLang = '',
   });
 
   bool get hasSynced => syncedLrc != null && syncedLrc!.trim().isNotEmpty;
   bool get hasPlain => plain != null && plain!.trim().isNotEmpty;
   bool get hasWords => wordTimings != null && wordTimings!.isNotEmpty;
+  bool get hasTranslation =>
+      translatedLrc != null && translatedLrc!.trim().isNotEmpty;
 }

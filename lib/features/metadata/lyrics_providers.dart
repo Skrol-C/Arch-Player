@@ -68,6 +68,38 @@ final lyricsDocProvider = FutureProvider.family<LyricDoc, int>((
 /// Bumped, never set - the stage scrolls on change.
 final lyricJumpProvider = StateProvider<int>((ref) => 0);
 
+/// Translation sublines: when a translated lyric exists, how it
+/// shows. Auto follows the device language (show when the
+/// translation differs), Always pins it on, Off hides it.
+enum TransMode { auto, always, off }
+
+final translationModeProvider =
+    NotifierProvider<TransModeNotifier, TransMode>(
+        TransModeNotifier.new);
+
+class TransModeNotifier extends Notifier<TransMode> {
+  @override
+  TransMode build() {
+    _sync();
+    return TransMode.auto;
+  }
+
+  Future<void> _sync() async {
+    final prefs = await SharedPreferences.getInstance();
+    state = TransMode.values.asNameMap()[
+            prefs.getString('arch.lyricTranslation')] ??
+        TransMode.auto;
+  }
+
+  Future<void> cycle() async {
+    final next = TransMode.values[
+        (TransMode.values.indexOf(state) + 1) % TransMode.values.length];
+    state = next;
+    (await SharedPreferences.getInstance())
+        .setString('arch.lyricTranslation', next.name);
+  }
+}
+
 /// Haptic tick as lyric lines turn over. Default on; Settings V2
 /// wires the visible toggle. Persisted like shuffle/repeat.
 final lyricHapticsProvider = NotifierProvider<LyricHapticsNotifier, bool>(

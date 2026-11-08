@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -36,6 +37,7 @@ class _LyricsSlotState extends ConsumerState<LyricsSlot> {
     final song = ref.watch(currentSongProvider).value;
     if (song == null) return const SizedBox.shrink();
     final docAsync = ref.watch(lyricsDocProvider(song.id));
+    final showTranslation = _showTranslation(ref, docAsync.value);
     return docAsync.when(
       loading: () =>
           const Center(child: CircularProgressIndicator(color: archPink)),
@@ -49,10 +51,12 @@ class _LyricsSlotState extends ConsumerState<LyricsSlot> {
             children: [
               Expanded(
                 child: LyricStage(
-                  key: ValueKey('stage-${song.id}'),
+                  key: ValueKey('stage-${song.id}-t$showTranslation'),
                   syncedLrc: doc.syncedLrc!,
                   offset: Duration.zero,
                   wordTimings: doc.wordTimings,
+                  translatedLrc:
+                      showTranslation ? doc.translatedLrc : null,
                   annotatedLines: _annotatedLines(ref, song, doc),
                   onAnnotationTap: (i) =>
                       _openAnnotation(context, ref, song, doc, i),
@@ -88,7 +92,33 @@ class _LyricsSlotState extends ConsumerState<LyricsSlot> {
     );
   }
 
-  /// Stage line texts, derived exactly the way the stage derives
+  /// Translation visibility: per the display setting, defaulting
+  /// to showing only when the translation language differs from
+  /// the device language. Untitled languages always show.
+  bool _showTranslation(WidgetRef ref, LyricDoc? doc) {
+    if (doc == null || !doc.hasTranslation) return false;
+    final mode = ref.watch(translationModeProvider);
+    return switch (mode) {
+      TransMode.always => true,
+      TransMode.off => false,
+      TransMode.auto => _deviceLang() !=
+          doc.translationLang.trim().toLowerCase().split(RegExp(r'[-_]')).first,
+    };
+  }
+
+  /// Device language, lowercased primary subtag (`en` from en_US).
+  /// Empty when undetectable (translations then always show).
+  String _deviceLang() {
+    try {
+      final raw = Platform.localeName.replaceAll('-', '_');
+      final first = raw.split('_').firstWhere(
+          (p) => p.trim().isNotEmpty,
+          orElse: () => '');
+      return first.toLowerCase();
+    } catch (_) {
+      return '';
+    }
+  }
   /// them (word timings first, else LRC, else plain), so matched
   /// annotation indexes line up with rendered rows.
   List<String> _stageLines(LyricDoc doc) {

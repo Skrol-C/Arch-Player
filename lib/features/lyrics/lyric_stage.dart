@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -41,6 +42,12 @@ class LyricStage extends ConsumerStatefulWidget {
   /// engages; otherwise it parses [syncedLrc] exactly as before.
   final String? wordTimings;
 
+  /// Translated lines, timestamp-aligned with the main text, one
+  /// per row (or null to hide). Attached by index when the counts
+  /// match the built lines; mismatched sets are dropped, never
+  /// misaligned.
+  final String? translatedLrc;
+
   /// Annotated line indexes (see matchAnnotationLines): a small
   /// marker rides under those rows; taps open the annotation
   /// sheet. Null callback = no markers anywhere.
@@ -52,6 +59,7 @@ class LyricStage extends ConsumerStatefulWidget {
       required this.syncedLrc,
       required this.offset,
       this.wordTimings,
+      this.translatedLrc,
       this.annotatedLines = const {},
       this.onAnnotationTap});
 
@@ -98,7 +106,36 @@ class _LyricStageState extends ConsumerState<LyricStage> {
       for (final l in lines)
         if (l.text.trim().isNotEmpty) l,
     ];
+    // Translations attach by row when the counts match the built
+    // lines; fewer/more lines means a different text and the set
+    // is dropped, never misaligned.
+    final raw = widget.translatedLrc;
+    if (raw != null && raw.trim().isNotEmpty) {
+      final rows = LineSplitter.split(raw)
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty)
+          .toList();
+      if (rows.length == _lines.length) {
+        _lines = [
+          for (var i = 0; i < _lines.length; i++)
+            LyricLine(
+              start: _lines[i].start,
+              text: _lines[i].text,
+              end: _lines[i].end,
+              translation: _stripLrcStamp(rows[i]).isEmpty
+                  ? null
+                  : _stripLrcStamp(rows[i]),
+              words: _lines[i].words,
+            ),
+        ];
+      }
+    }
   }
+
+  /// `[mm:ss.cc]text` -> text. Translation lines carry stamps for
+  /// alignment; the stage lays out text only.
+  static String _stripLrcStamp(String line) =>
+      line.replaceFirst(RegExp(r'^\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]'), '');
 
   @override
   void dispose() {
@@ -296,6 +333,7 @@ class _LyricStageState extends ConsumerState<LyricStage> {
                 words: words,
                 pos: pos,
                 translation: line.translation,
+                animatedTranslation: playing && !Motion.reduced(context),
                 backing: backing,
                 annotated: annotated,
                 onAnnotationTap: onAnn,
@@ -320,6 +358,7 @@ class _LyricStageState extends ConsumerState<LyricStage> {
                 key: ValueKey('sung-$i-${line.start}'),
                 text: line.text,
                 translation: line.translation,
+                animatedTranslation: playing && !Motion.reduced(context),
                 target: target,
                 chaseMs: chaseMs,
                 backing: backing,
@@ -334,6 +373,7 @@ class _LyricStageState extends ConsumerState<LyricStage> {
                 key: ValueKey('pink-$i-${line.start}'),
                 text: line.text,
                 translation: line.translation,
+                animatedTranslation: playing && !Motion.reduced(context),
                 backing: backing,
                 annotated: annotated,
                 onAnnotationTap: onAnn,
@@ -420,6 +460,102 @@ class _AnnotationMark extends StatelessWidget {
   }
 }
 
+/// Stacked-glass translation subline: etched depth from offset
+/// ghost copies, with a slow light sweep while its line is active
+/// and playing. One repeating animation at a time (the active
+/// line); everywhere else — and always under reduced motion — it
+/// sits static. Never a layout change: same footprint either way.
+class _TranslationLine extends StatefulWidget {
+  final String text;
+  final bool animate;
+  const _TranslationLine({required this.text, required this.animate});
+
+  @override
+  State<_TranslationLine> createState() => _TranslationLineState();
+}
+
+class _TranslationLineState extends State<_TranslationLine>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _anim;
+
+  @override
+  void initState() {
+    super.initState();
+    _anim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2800),
+    );
+    if (widget.animate) _anim.repeat();
+  }
+
+  @override
+  void didUpdateWidget(_TranslationLine old) {
+    super.didUpdateWidget(old);
+    if (widget.animate && !_anim.isAnimating) {
+      _anim.repeat();
+    } else if (!widget.animate && _anim.isAnimating) {
+      _anim.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final ghost = TextStyle(
+      color: scheme.onSurface.withValues(alpha: 0.22),
+      fontSize: 14,
+      height: 1.4,
+    );
+    final main = TextStyle(color: scheme.onSurfaceVariant, fontSize: 14, height: 1.4);
+    final plain = Text(widget.text, textAlign: TextAlign.center, style: main);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Transform.translate(
+            offset: const Offset(-1, 1),
+            child: Text(widget.text, textAlign: TextAlign.center, style: ghost),
+          ),
+          Transform.translate(
+            offset: const Offset(1, -1),
+            child: Text(widget.text, textAlign: TextAlign.center, style: ghost),
+          ),
+          if (widget.animate)
+            AnimatedBuilder(
+              animation: _anim,
+              builder: (context, _) {
+                final p = _anim.value;
+                final a = (p - 0.25).clamp(0.0, 1.0);
+                final c = (p + 0.25).clamp(0.0, 1.0);
+                return ShaderMask(
+                  blendMode: BlendMode.srcIn,
+                  shaderCallback: (bounds) => LinearGradient(
+                    colors: [
+                      scheme.onSurfaceVariant,
+                      Colors.white,
+                      scheme.onSurfaceVariant
+                    ],
+                    stops: [a, p.clamp(0.0, 1.0), c],
+                  ).createShader(bounds),
+                  child: plain,
+                );
+              },
+            )
+          else
+            plain,
+        ],
+      ),
+    );
+  }
+}
+
 /// Static active line: full pink, large, no motion. What every
 /// wordless line rests at - the emphasis is honest, only the sweep
 /// waits for word timings.
@@ -427,6 +563,7 @@ class _PinkLine extends StatelessWidget {
   final String text;
   final String? translation;
   final bool backing;
+  final bool animatedTranslation;
   final bool annotated;
   final VoidCallback? onAnnotationTap;
   final VoidCallback onTap;
@@ -436,6 +573,7 @@ class _PinkLine extends StatelessWidget {
     required this.text,
     required this.translation,
     required this.backing,
+    this.animatedTranslation = false,
     this.annotated = false,
     this.onAnnotationTap,
     required this.onTap,
@@ -471,17 +609,9 @@ class _PinkLine extends StatelessWidget {
               textAlign: TextAlign.center,
             ),
             if (translation != null && translation!.trim().isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  translation!.trim(),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: inkDim,
-                    fontSize: 14,
-                    height: 1.4,
-                  ),
-                ),
+              _TranslationLine(
+                text: translation!.trim(),
+                animate: animatedTranslation,
               ),
           ],
         ),
@@ -498,6 +628,7 @@ class _PinkLine extends StatelessWidget {
 class _SungLine extends StatelessWidget {
   final String text;
   final String? translation;
+  final bool animatedTranslation;
   final double target;
   final int chaseMs;
   final bool backing;
@@ -509,6 +640,7 @@ class _SungLine extends StatelessWidget {
     super.key,
     required this.text,
     required this.translation,
+    this.animatedTranslation = false,
     required this.target,
     required this.chaseMs,
     required this.backing,
@@ -572,17 +704,9 @@ class _SungLine extends StatelessWidget {
               builder: (context, p, _) => line(p),
             ),
             if (translation != null && translation!.trim().isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  translation!.trim(),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: inkDim,
-                    fontSize: 14,
-                    height: 1.4,
-                  ),
-                ),
+              _TranslationLine(
+                text: translation!.trim(),
+                animate: animatedTranslation,
               ),
           ],
         ),
@@ -610,6 +734,7 @@ class _WordLine extends StatelessWidget {
   final List<LyricWord> words;
   final Duration pos;
   final String? translation;
+  final bool animatedTranslation;
   final bool backing;
   final bool annotated;
   final VoidCallback? onAnnotationTap;
@@ -620,6 +745,7 @@ class _WordLine extends StatelessWidget {
     required this.words,
     required this.pos,
     required this.translation,
+    this.animatedTranslation = false,
     required this.backing,
     this.annotated = false,
     this.onAnnotationTap,
@@ -654,17 +780,9 @@ class _WordLine extends StatelessWidget {
               ],
             ),
             if (translation != null && translation!.trim().isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  translation!.trim(),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: inkDim,
-                    fontSize: 14,
-                    height: 1.4,
-                  ),
-                ),
+              _TranslationLine(
+                text: translation!.trim(),
+                animate: animatedTranslation,
               ),
           ],
         ),
@@ -940,17 +1058,9 @@ class _RestLineState extends State<_RestLine> {
             ),
             if (widget.translation != null &&
                 widget.translation!.trim().isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text(
-                  widget.translation!.trim(),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: inkDim,
-                    fontSize: 12,
-                    height: 1.4,
-                  ),
-                ),
+              _TranslationLine(
+                text: widget.translation!.trim(),
+                animate: false,
               ),
           ],
         ),

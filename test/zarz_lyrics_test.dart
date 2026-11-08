@@ -134,6 +134,64 @@ void main() {
     expect(withBg.syncedLrc, contains('(ooh)'));
   });
 
+  test('translations attach by timestamp with lang tag', () {
+    final doc = zarzLyricsFromPayload(
+      {
+        'type': 'syllable',
+        'content': [
+          line(1200, [word('Hello', 1200, e: 1500)], end: 2000),
+          line(3000, [word('World', 3000, e: 3300)], end: 3600),
+        ],
+        'metadata': {
+          'translations': [
+            {
+              'lang': 'es',
+              'lines': [
+                {'timestamp': 1250, 'text': 'Hola'},
+                {'timestamp': 3050, 'text': 'Mundo'},
+              ],
+            },
+          ],
+        },
+      },
+      preferredLangs: const ['es'],
+    );
+    expect(doc.hasTranslation, isTrue);
+    expect(doc.translationLang, 'es');
+    expect(doc.translatedLrc, contains('Hola'));
+    expect(doc.translatedLrc, contains('Mundo'));
+  });
+
+  test('translation prefers device language, drops mismatches', () {
+    final far = zarzLyricsFromPayload(
+      {
+        'type': 'syllable',
+        'content': [
+          line(1200, [word('Hello', 1200, e: 1500)], end: 2000),
+        ],
+        'metadata': {
+          'translations': [
+            {
+              'lang': 'fr',
+              'lines': [
+                {'timestamp': 1250, 'text': 'Bonjour'},
+              ],
+            },
+            {
+              'lang': 'es',
+              'lines': [
+                {'timestamp': 1250, 'text': 'Hola'},
+              ],
+            },
+          ],
+        },
+      },
+      preferredLangs: const ['es', 'fr'],
+    );
+    expect(far.translationLang, 'es');
+    expect(far.translatedLrc, contains('Hola'));
+  });
+
   test('empty and garbage miss', () {
     expect(zarzLyricsFromPayload({'type': 'syllable', 'content': []}).hasSynced,
         isFalse);

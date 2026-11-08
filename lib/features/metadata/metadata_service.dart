@@ -719,7 +719,8 @@ class MetadataService {
           return const LyricDoc();
         }
       }
-      return await _zarzFetch(id, artist: artist, title: title);
+      return await _zarzFetch(id,
+          artist: artist, title: title, preferredLangs: _deviceLangs());
     } catch (e) {
       ArchLog.w('zarz', 'lane failed for $artist - $title: $e');
       return const LyricDoc();
@@ -835,6 +836,22 @@ class MetadataService {
     }
   }
 
+  /// Device language codes, most specific first (`en_US` ->
+  /// `en` -> `en` fallback): translation groups match against these.
+  /// Never throws; unknown locale degrades to English-first.
+  List<String> _deviceLangs() {
+    try {
+      final raw = Platform.localeName.replaceAll('-', '_');
+      final parts = raw.split('_').where((p) => p.isNotEmpty).toList();
+      final out = <String>[raw.toLowerCase()];
+      if (parts.isNotEmpty) out.add(parts.first.toLowerCase());
+      if (!out.contains('en')) out.add('en');
+      return out.toSet().toList();
+    } catch (_) {
+      return const ['en'];
+    }
+  }
+
   /// Zarz-LRC fetch + map: synced LRC lines plus compact word
   /// timings in our house format (words carry own trailing
   /// spaces, per the lyricsfile convention). Empty on miss.
@@ -842,6 +859,7 @@ class MetadataService {
     String id, {
     required String artist,
     required String title,
+    List<String> preferredLangs = const ['en'],
   }) async {
     try {
       final res = await http
@@ -856,7 +874,8 @@ class MetadataService {
         ArchLog.i('zarz', 'miss: HTTP ${res.statusCode} for $artist - $title');
         return const LyricDoc();
       }
-      final doc = zarzLyricsFromPayload(jsonDecode(res.body) as Map);
+      final doc = zarzLyricsFromPayload(jsonDecode(res.body) as Map,
+          preferredLangs: preferredLangs);
       var wordCount = 0;
       var lineCount = 0;
       try {
@@ -1249,6 +1268,10 @@ class MetadataService {
         instrumental: m['instrumental'] == true,
         picked: m['picked'] == true,
         wordTimings: m['words'] as String?,
+        // Added after v2: absent keys read as untranslated, so old
+        // cache files stay valid without a version bump.
+        translatedLrc: m['translated'] as String?,
+        translationLang: (m['transLang'] as String?) ?? '',
       );
     } catch (_) {
       return null;
@@ -1269,6 +1292,10 @@ class MetadataService {
           'synced': doc.syncedLrc,
           'instrumental': doc.instrumental,
           'words': doc.wordTimings,
+          if (doc.translatedLrc != null)
+            'translated': doc.translatedLrc,
+          if (doc.translationLang.isNotEmpty)
+            'transLang': doc.translationLang,
           // The source rides along so a saved PaxSenIX pick still
           // reads "external" instead of being relabelled LRCLib.
           'source': doc.source.name,
@@ -4851,8 +4878,11 @@ String zarzPickSongId(
 /// carries plain text. Words keep their own trailing spaces (the
 /// lyricsfile convention our stage renders); syllable pieces marked
 /// `part` join the current word. Timestamp mismatches fall back to
-/// the line start; empty payloads miss. Pure: unit-tested.
-LyricDoc zarzLyricsFromPayload(Map m) {
+/// the line start; empty payloads miss. `metadata.translations[]`
+/// groups attach timestamp-matched translation lines when one
+/// matches a preferred language (`preferredLangs`, ISO-ish codes,
+/// device language first). Pure: unit-tested.
+LyricDoc zarzLyricsFromPayload(Map m, {List<String> preferredLangs = const ['en']}) {
   try {
     final kind = ((m['type'] as String?) ?? '').toLowerCase();
     if (kind == 'unsynced') {
@@ -4945,14 +4975,91 @@ LyricDoc zarzLyricsFromPayload(Map m) {
       }
     }
     if (lines.isEmpty) return const LyricDoc();
+    final starts = [for (final l in lines) (l['s'] as int)];
+    final trans = _zarzPickTranslation(m, starts, preferredLangs);
+    String? transLrc;
+    var transLang = '';
+    if (trans != null) {
+      final buf = StringBuffer();
+      for (var i = 0; i < starts.length; i++) {
+        final t = trans.lines[i];
+        if (t == null) continue;
+        buf.writeln('${_zarzLrcStamp(starts[i])}$t');
+      }
+      final text = buf.toString().trim();
+      if (text.isNotEmpty) {
+        transLrc = text;
+        transLang = trans.lang;
+      }
+    }
     return LyricDoc(
       syncedLrc: lrc.toString().trim(),
       source: LyricSource.zarz,
       wordTimings: jsonEncode({'lines': lines}),
+      translatedLrc: transLrc,
+      translationLang: transLang,
     );
   } catch (_) {
     return const LyricDoc();
   }
+}
+
+/// One translation group matched to content line starts.
+class _ZarzTranslation {
+  final String lang;
+  final List<String?> lines;
+  const _ZarzTranslation(this.lang, this.lines);
+}
+
+/// Pick the best translation group (preferred language order,
+/// then first with lines) and timestamp-match its lines onto the
+/// content starts (±3s window). Null when nothing usable.
+_ZarzTranslation? _zarzPickTranslation(
+    Map m, List<int> starts, List<String> preferred) {
+  final meta = m['metadata'];
+  if (meta is! Map) return null;
+  final groups = meta['translations'];
+  if (groups is! List) return null;
+  Map<String, dynamic>? best;
+  var bestRank = 1 << 30;
+  for (final g in groups) {
+    if (g is! Map) continue;
+    final lang = ((g['lang'] as String?) ?? '').toLowerCase();
+    if (lang.isEmpty) continue;
+    final lines = g['lines'];
+    if (lines is! List || lines.isEmpty) continue;
+    var rank = preferred.indexWhere(
+        (p) => lang == p.toLowerCase() || lang.startsWith('${p.toLowerCase()}-'));
+    if (rank < 0) rank = preferred.length + 1;
+    if (rank < bestRank) {
+      bestRank = rank;
+      best = {'lang': lang, 'lines': lines};
+    }
+  }
+  if (best == null) return null;
+  final out = List<String?>.filled(starts.length, null);
+  var hits = 0;
+  for (final l in (best['lines'] as List)) {
+    if (l is! Map) continue;
+    final t = (l['timestamp'] as num?)?.toInt();
+    final text = (l['text'] as String?)?.trim() ?? '';
+    if (t == null || text.isEmpty) continue;
+    var bi = -1;
+    var bd = 3000;
+    for (var i = 0; i < starts.length; i++) {
+      final d = (starts[i] - t).abs();
+      if (d < bd) {
+        bd = d;
+        bi = i;
+      }
+    }
+    if (bi >= 0 && (out[bi] == null || bd < 1500)) {
+      out[bi] = text;
+      hits++;
+    }
+  }
+  if (hits == 0) return null;
+  return _ZarzTranslation(best['lang'] as String, out);
 }
 
 class _ZSpan {
