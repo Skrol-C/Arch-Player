@@ -264,6 +264,12 @@ class _LyricStageState extends ConsumerState<LyricStage> {
           _keys.putIfAbsent(i, () => GlobalKey());
           final line = _lines[i];
           final backing = _isBacking(line.text);
+          // Annotated rows carry the marker inline at the line's
+          // end: tap opens the Genius sheet; the line keeps seek.
+          final annotated = widget.annotatedLines.contains(i);
+          final onAnn = widget.onAnnotationTap == null
+              ? null
+              : () => widget.onAnnotationTap!(i);
           // Depth blur: active razor sharp, neighbors graded softer
           // with distance. Static between flips (cached layers), so
           // depth costs nothing per frame.
@@ -291,6 +297,8 @@ class _LyricStageState extends ConsumerState<LyricStage> {
                 pos: pos,
                 translation: line.translation,
                 backing: backing,
+                annotated: annotated,
+                onAnnotationTap: onAnn,
                 onTap: () => _seek(line.start),
               );
             } else if (words != null && words.isNotEmpty) {
@@ -315,6 +323,8 @@ class _LyricStageState extends ConsumerState<LyricStage> {
                 target: target,
                 chaseMs: chaseMs,
                 backing: backing,
+                annotated: annotated,
+                onAnnotationTap: onAnn,
                 onTap: () => _seek(line.start),
               );
             } else {
@@ -325,6 +335,8 @@ class _LyricStageState extends ConsumerState<LyricStage> {
                 text: line.text,
                 translation: line.translation,
                 backing: backing,
+                annotated: annotated,
+                onAnnotationTap: onAnn,
                 onTap: () => _seek(line.start),
               );
             }
@@ -337,6 +349,8 @@ class _LyricStageState extends ConsumerState<LyricStage> {
               backing: backing,
               breathe: gap && i == upcoming,
               staggerMs: i > _active ? stagger : 0,
+              annotated: annotated,
+              onAnnotationTap: onAnn,
               onTap: () => _seek(line.start),
             );
           }
@@ -346,10 +360,6 @@ class _LyricStageState extends ConsumerState<LyricStage> {
               child: row,
             );
           }
-          // Annotated rows carry a marker under the line: tap opens
-          // the Genius sheet; the line itself keeps its seek tap.
-          final annotated = widget.annotatedLines.contains(i) &&
-              widget.onAnnotationTap != null;
           // AnimatedSize: row boxes glide between states instead of
           // snapping, so the scroll target never jumps mid-flight.
           // Layout moves; painting follows; one continuous motion.
@@ -361,16 +371,7 @@ class _LyricStageState extends ConsumerState<LyricStage> {
                   : const Duration(milliseconds: 280),
               curve: Curves.easeOutCubic,
               alignment: Alignment.topCenter,
-              child: annotated
-                  ? Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        row,
-                        _AnnotationMark(
-                            onTap: () => widget.onAnnotationTap!(i)),
-                      ],
-                    )
-                  : row,
+              child: row,
             ),
           );
         },
@@ -389,8 +390,10 @@ class _LyricStageState extends ConsumerState<LyricStage> {
   }
 }
 
-/// Annotation affordance: a small centered mark under annotated
-/// lines. Own tap target (opens the sheet); the line keeps seek.
+/// Annotation affordance: a small mark riding at the line's end
+/// (Wrap tail or inline WidgetSpan). Own tap target (opens the
+/// sheet); the line keeps seek. Sized to sit inside the line
+/// height so rows never grow gaps.
 class _AnnotationMark extends StatelessWidget {
   final VoidCallback onTap;
   const _AnnotationMark({required this.onTap});
@@ -403,15 +406,15 @@ class _AnnotationMark extends StatelessWidget {
         onTap();
       },
       child: Container(
-        margin: const EdgeInsets.only(top: 2, bottom: 6),
-        padding: const EdgeInsets.all(7),
+        margin: const EdgeInsets.only(left: 8),
+        padding: const EdgeInsets.all(5),
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           border: Border.all(
               color: archPink.withValues(alpha: 0.55), width: 1.2),
         ),
         child: const Icon(Icons.info_outline_rounded,
-            color: archPink, size: 13),
+            color: archPink, size: 12),
       ),
     );
   }
@@ -424,6 +427,8 @@ class _PinkLine extends StatelessWidget {
   final String text;
   final String? translation;
   final bool backing;
+  final bool annotated;
+  final VoidCallback? onAnnotationTap;
   final VoidCallback onTap;
 
   const _PinkLine({
@@ -431,6 +436,8 @@ class _PinkLine extends StatelessWidget {
     required this.text,
     required this.translation,
     required this.backing,
+    this.annotated = false,
+    this.onAnnotationTap,
     required this.onTap,
   });
 
@@ -442,15 +449,26 @@ class _PinkLine extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 10),
         child: Column(
           children: [
-            Text(
-              text,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: archPink,
-                fontSize: backing ? 17 : 22,
-                fontWeight: FontWeight.w800,
-                height: 1.35,
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: text,
+                    style: TextStyle(
+                      color: archPink,
+                      fontSize: backing ? 17 : 22,
+                      fontWeight: FontWeight.w800,
+                      height: 1.35,
+                    ),
+                  ),
+                  if (annotated && onAnnotationTap != null)
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: _AnnotationMark(onTap: onAnnotationTap!),
+                    ),
+                ],
               ),
+              textAlign: TextAlign.center,
             ),
             if (translation != null && translation!.trim().isNotEmpty)
               Padding(
@@ -483,6 +501,8 @@ class _SungLine extends StatelessWidget {
   final double target;
   final int chaseMs;
   final bool backing;
+  final bool annotated;
+  final VoidCallback? onAnnotationTap;
   final VoidCallback onTap;
 
   const _SungLine({
@@ -492,6 +512,8 @@ class _SungLine extends StatelessWidget {
     required this.target,
     required this.chaseMs,
     required this.backing,
+    this.annotated = false,
+    this.onAnnotationTap,
     required this.onTap,
   });
 
@@ -506,7 +528,8 @@ class _SungLine extends StatelessWidget {
     );
     Widget line(double p) {
       // Feathered pour: solid fill, soft ~14% falloff through glow
-      // to ink. Pours; never wipes.
+      // to ink. Pours; never wipes. The annotation mark rides the
+      // line end inside the same pour.
       final edge = p.clamp(0.0, 1.0);
       final tail = (edge - 0.10).clamp(0.0, 1.0);
       final tip = (edge + 0.04).clamp(0.0, 1.0);
@@ -516,7 +539,19 @@ class _SungLine extends StatelessWidget {
           colors: const [archPink, archPink, Colors.white, ink, ink],
           stops: [0, tail, edge, tip, 1],
         ).createShader(bounds),
-        child: Text(text, textAlign: TextAlign.center, style: style),
+        child: Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(text: text, style: style),
+              if (annotated && onAnnotationTap != null)
+                WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: _AnnotationMark(onTap: onAnnotationTap!),
+                ),
+            ],
+          ),
+          textAlign: TextAlign.center,
+        ),
       );
     }
 
@@ -576,6 +611,8 @@ class _WordLine extends StatelessWidget {
   final Duration pos;
   final String? translation;
   final bool backing;
+  final bool annotated;
+  final VoidCallback? onAnnotationTap;
   final VoidCallback onTap;
 
   const _WordLine({
@@ -584,6 +621,8 @@ class _WordLine extends StatelessWidget {
     required this.pos,
     required this.translation,
     required this.backing,
+    this.annotated = false,
+    this.onAnnotationTap,
     required this.onTap,
   });
 
@@ -597,6 +636,7 @@ class _WordLine extends StatelessWidget {
           children: [
             Wrap(
               alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 for (var i = 0; i < words.length; i++)
                   _PopWord(
@@ -609,6 +649,8 @@ class _WordLine extends StatelessWidget {
                     backing: backing,
                     emphasis: _isEmphasis(words[i].text),
                   ),
+                if (annotated && onAnnotationTap != null)
+                  _AnnotationMark(onTap: onAnnotationTap!),
               ],
             ),
             if (translation != null && translation!.trim().isNotEmpty)
@@ -786,6 +828,8 @@ class _RestLine extends StatefulWidget {
   final bool backing;
   final bool breathe;
   final int staggerMs;
+  final bool annotated;
+  final VoidCallback? onAnnotationTap;
   final VoidCallback onTap;
 
   const _RestLine({
@@ -795,6 +839,8 @@ class _RestLine extends StatefulWidget {
     required this.backing,
     required this.breathe,
     required this.staggerMs,
+    this.annotated = false,
+    this.onAnnotationTap,
     required this.onTap,
   });
 
@@ -878,7 +924,19 @@ class _RestLineState extends State<_RestLine> {
               curve: Curves.easeOutCubic,
               style: style,
               textAlign: TextAlign.center,
-              child: Text(widget.text),
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: widget.text),
+                    if (widget.annotated && widget.onAnnotationTap != null)
+                      WidgetSpan(
+                        alignment: PlaceholderAlignment.middle,
+                        child:
+                            _AnnotationMark(onTap: widget.onAnnotationTap!),
+                      ),
+                  ],
+                ),
+              ),
             ),
             if (widget.translation != null &&
                 widget.translation!.trim().isNotEmpty)
