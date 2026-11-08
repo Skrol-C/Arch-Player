@@ -17,10 +17,11 @@ import 'word_lyrics.dart';
 /// parsed with the lyric package's own parser (zero new parsing
 /// code); everything the eye sees is ours.
 ///
-/// - Active line: large ink text with a pink fill sweeping
-///   left-to-right through the sung portion, glowing edge.
-///   Progress interpolates line timings now; per-word data
-///   (Paxsenix later) sharpens the same renderer, never a redesign.
+/// - Active line: word-timed lines pop each word whack-a-mole
+///   style as its time comes; wordless synced lines keep the pink
+///   left-to-right pour with its glowing edge. Progress
+///   interpolates line timings now; per-word data sharpens the
+///   same renderer, never a redesign.
 /// - Handoff: rows spring between past/active/future styles; the
 ///   list eases the active line to center.
 /// - Haptic flip: a soft tick as each line turns over (pref-gated,
@@ -65,6 +66,11 @@ class _LyricStageState extends ConsumerState<LyricStage> {
   // lines up to a second late. A one-shot timer per line fires the
   // handoff on time; the tick path remains as backstop.
   Timer? _flipTimer;
+  // Word-pop wakeups: one-shot timer for the next unpopped word of
+  // the active line, same idiom. Fires a rebuild so the word's
+  // entrance starts on time; phases themselves derive from `pos`,
+  // so seeks scrub deterministically with no stored pop state.
+  Timer? _wordTimer;
 
   bool get _parseOk => _lines.isNotEmpty;
 
@@ -89,6 +95,7 @@ class _LyricStageState extends ConsumerState<LyricStage> {
   @override
   void dispose() {
     _flipTimer?.cancel();
+    _wordTimer?.cancel();
     _scroller.dispose();
     super.dispose();
   }
@@ -191,6 +198,8 @@ class _LyricStageState extends ConsumerState<LyricStage> {
     // Wake for the coming flip so it lands on time, not on tick.
     // Paused pins everything: no flips, no sweeps, no timers.
     _flipTimer?.cancel();
+    _wordTimer?.cancel();
+    final reduced = Motion.reduced(context);
     if (playing && _active + 1 < _lines.length) {
       final delay = _lines[_active + 1].start - pos;
       if (delay > Duration.zero) {
@@ -202,6 +211,28 @@ class _LyricStageState extends ConsumerState<LyricStage> {
             if (mounted) setState(() {});
           },
         );
+      }
+    }
+    // Next unpopped word of the active line: wake the build so its
+    // entrance starts on time. Wordless lines and reduced motion
+    // never arm it; phases derive from `pos`, so seeks just work.
+    if (playing && !reduced && _active >= 0 && _active < _lines.length) {
+      final words = _lines[_active].words;
+      if (words != null) {
+        for (final w in words) {
+          final delay = w.start - pos;
+          if (delay > Duration.zero) {
+            _wordTimer = Timer(
+              delay > const Duration(seconds: 30)
+                  ? const Duration(seconds: 30)
+                  : delay,
+              () {
+                if (mounted) setState(() {});
+              },
+            );
+            break;
+          }
+        }
       }
     }
     // Gap before the next line: breathe instead of sitting dead.
@@ -240,11 +271,21 @@ class _LyricStageState extends ConsumerState<LyricStage> {
               : 2.5;
           Widget row;
           if (i == _active) {
-            // Sweep gating: the timed renderer only engages when the
-            // line carries word timings. Everything else rests at a
-            // static full-pink active - calm, never fake precision.
             final words = line.words;
-            if (words != null && words.isNotEmpty) {
+            if (words != null &&
+                words.isNotEmpty &&
+                !Motion.reduced(context)) {
+              // Whack-a-mole: each word pops as its time comes.
+              // Wordless lines keep their renderers below.
+              row = _WordLine(
+                key: ValueKey('words-$i-${line.start}'),
+                words: words,
+                pos: pos,
+                translation: line.translation,
+                backing: backing,
+                onTap: () => _seek(line.start),
+              );
+            } else if (words != null && words.isNotEmpty) {
               final end = _windowEnd(i);
               final span = end - line.start;
               // Converging sweep: while playing the fill always lands
@@ -470,6 +511,124 @@ class _SungLine extends StatelessWidget {
       duration: const Duration(milliseconds: 420),
       curve: Curves.easeOutBack,
       builder: (context, s, _) => Transform.scale(scale: s, child: body),
+    );
+  }
+}
+
+/// Whack-a-mole line: word-timed active lines pop each word as
+/// its time comes instead of pouring the whole line. Phases derive
+/// from `pos` every build (wakeups come from the one-shot word
+/// timer), so seeks scrub deterministically with no stored pop
+/// state. Unsung words sit dim; popped words land pink and stay.
+/// Timer-driven entrances run once per word; landed words are plain
+/// text, so completed pops cost nothing per frame.
+class _WordLine extends StatelessWidget {
+  final List<LyricWord> words;
+  final Duration pos;
+  final String? translation;
+  final bool backing;
+  final VoidCallback onTap;
+
+  /// Entrance length per word: the elastic overshoot reads as a
+  /// bounce, and it always resolves inside the window.
+  static const popMs = 450;
+
+  const _WordLine({
+    super.key,
+    required this.words,
+    required this.pos,
+    required this.translation,
+    required this.backing,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(
+          children: [
+            Wrap(
+              alignment: WrapAlignment.center,
+              children: [
+                for (var i = 0; i < words.length; i++)
+                  _PopWord(
+                    key: ValueKey('pop-$i-${words[i].start}'),
+                    text: words[i].text,
+                    poppedMs:
+                        (pos - words[i].start).inMilliseconds,
+                    backing: backing,
+                  ),
+              ],
+            ),
+            if (translation != null && translation!.trim().isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  translation!.trim(),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: inkDim,
+                    fontSize: 14,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One word of the whack-a-mole line. `poppedMs` is the word's age
+/// at build time: negative sleeps dim, the first 450ms bounce in
+/// with an elastic overshoot, older words rest landed. Fresh mounts
+/// of already-old words skip the entrance (seeks never replay it).
+class _PopWord extends StatelessWidget {
+  final String text;
+  final int poppedMs;
+  final bool backing;
+
+  const _PopWord({
+    super.key,
+    required this.text,
+    required this.poppedMs,
+    required this.backing,
+  });
+
+  TextStyle _style(Color color, double size) => TextStyle(
+        color: color,
+        fontSize: backing ? 17 : size,
+        fontWeight: FontWeight.w800,
+        height: 1.35,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    if (poppedMs < 0) {
+      return Text(text,
+          style: _style(
+              Theme.of(context)
+                  .colorScheme
+                  .onSurfaceVariant
+                  .withValues(alpha: 0.55),
+              22));
+    }
+    if (poppedMs >= _WordLine.popMs) {
+      return Text(text, style: _style(archPink, 22));
+    }
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: _WordLine.popMs),
+      curve: Curves.elasticOut,
+      builder: (context, p, child) => Transform.translate(
+        offset: Offset(0, 12 * (1 - p)),
+        child: Transform.scale(scale: 0.5 + 0.5 * p, child: child),
+      ),
+      child: Text(text, style: _style(archPink, 22)),
     );
   }
 }
