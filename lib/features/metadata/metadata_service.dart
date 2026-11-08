@@ -4751,8 +4751,14 @@ String zarzPickSongId(
   for (final s in songs) {
     if (s is! Map) continue;
     final id = (s['id'] as String?) ?? '';
-    final attrs = resources[id] is Map ? resources[id]['attributes'] : null;
-    if (attrs is! Map || id.trim().isEmpty) continue;
+    if (id.trim().isEmpty) continue;
+    // Attributes ride the data items; the resources map is the
+    // fallback (its entries can be sparse: name present, artist
+    // and duration absent — which reads as a total miss).
+    final resAttrs =
+        resources[id] is Map ? resources[id]['attributes'] : null;
+    final attrs = s['attributes'] is Map ? s['attributes'] : resAttrs;
+    if (attrs is! Map) continue;
     final name = (attrs['name'] as String?) ?? '';
     final an = (attrs['artist_name'] as String?) ?? '';
     final durMs = (attrs['duration_in_millis'] as num?)?.toInt() ?? 0;

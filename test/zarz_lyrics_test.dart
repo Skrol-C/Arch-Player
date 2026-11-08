@@ -125,6 +125,26 @@ void main() {
     );
   });
 
+  test('catalog pick prefers inline attributes over sparse resources', () {
+    final inline = [
+      {
+        'id': 'a1',
+        'attributes': {
+          'name': 'Blinding Lights',
+          'artist_name': 'The Weeknd',
+          'duration_in_millis': 200000,
+        },
+      },
+    ];
+    expect(
+      zarzPickSongId(inline, const {},
+          title: 'Blinding Lights',
+          artist: 'The Weeknd',
+          durationSecs: 200),
+      'a1',
+    );
+  });
+
   test('catalog pick rejects wrong artist and title', () {
     expect(
       zarzPickSongId(songList(), resources(),
