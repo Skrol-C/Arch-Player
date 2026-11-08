@@ -231,7 +231,71 @@ class Discogs {
       profile: _clean((m['profile'] as String?) ?? ''),
       imageUrl: _primaryImage(m),
       urls: _strings(m['urls']),
+      sublabels: [
+        for (final s in (m['sublabels'] as List?) ?? const [])
+          if (s is Map) (s['name'] as String?) ?? '',
+      ]..removeWhere((n) => n.isEmpty),
     );
+  }
+
+  /// One page of a label's catalogue. V1 uses page 1 sorted by year
+  /// descending: the top deduped row is the label's latest release,
+  /// and `items` feeds the hero counter with zero extra calls.
+  /// (sort is undocumented on this endpoint but verified working.)
+  static Future<DiscogsLabelPage?> labelReleases(
+    int id, {
+    int page = 1,
+    int perPage = 100,
+    bool newestFirst = true,
+  }) async {
+    final m = await _get('/labels/$id/releases', query: {
+      'page': '$page',
+      'per_page': '$perPage',
+      'sort': 'year',
+      'sort_order': newestFirst ? 'desc' : 'asc',
+    });
+    if (m == null) return null;
+    final pag = m['pagination'];
+    int items = 0, pages = 1, pg = page;
+    if (pag is Map) {
+      items = (pag['items'] as num?)?.toInt() ?? 0;
+      pages = (pag['pages'] as num?)?.toInt() ?? 1;
+      pg = (pag['page'] as num?)?.toInt() ?? page;
+    }
+    final rows = <DiscogsLabelRelease>[];
+    for (final r in (m['releases'] as List?) ?? const []) {
+      if (r is! Map) continue;
+      final artist = ((r['artist'] as String?) ?? '').trim();
+      final title = ((r['title'] as String?) ?? '').trim();
+      if (artist.isEmpty || title.isEmpty) continue;
+      rows.add(DiscogsLabelRelease(
+        id: (r['id'] as num?)?.toInt() ?? 0,
+        artist: _cleanArtistName(artist),
+        title: title,
+        year: (r['year'] as num?)?.toInt() ?? 0,
+        catalogueNumber: ((r['catno'] as String?) ?? '').trim(),
+        format: ((r['format'] as String?) ?? '').trim(),
+        thumbUrl: (r['thumb'] as String?) ?? '',
+      ));
+    }
+    return DiscogsLabelPage(
+      releases: rows,
+      page: pg,
+      pages: pages,
+      totalItems: items,
+    );
+  }
+
+  /// Discogs decorates artist credit strings with `*` (name
+  /// variations), ` (N)` disambiguation suffixes and long Featuring
+  /// credit chains. Strip the decorations, keep the credit.
+  static String _cleanArtistName(String raw) {
+    var a = raw.trim();
+    a = a.replaceAll(RegExp(r'\s*\*+\s*$'), '');
+    a = a.replaceAll(RegExp(r'\s*\(\d+\)\s*$'), '');
+    a = a.replaceAll(
+        RegExp(r'\s+Featuring\s+', caseSensitive: false), ' feat. ');
+    return a.trim();
   }
 
   // ---- Id resolution ----------------------------------------------
@@ -417,11 +481,49 @@ class DiscogsLabel {
   final String profile;
   final String? imageUrl;
   final List<String> urls;
+  final List<String> sublabels;
   const DiscogsLabel({
     required this.id,
     required this.name,
     required this.profile,
     this.imageUrl,
     this.urls = const [],
+    this.sublabels = const [],
+  });
+}
+
+/// One row of a label's catalogue: a record (album/single/EP),
+/// not a song. Songs live inside its tracklist.
+class DiscogsLabelRelease {
+  final int id;
+  final String artist;
+  final String title;
+  final int year;
+  final String catalogueNumber;
+  final String format;
+  final String thumbUrl;
+  const DiscogsLabelRelease({
+    required this.id,
+    required this.artist,
+    required this.title,
+    required this.year,
+    required this.catalogueNumber,
+    required this.format,
+    required this.thumbUrl,
+  });
+}
+
+/// One fetched page of a label's catalogue plus the pagination
+/// totals the hero reads (no extra calls).
+class DiscogsLabelPage {
+  final List<DiscogsLabelRelease> releases;
+  final int page;
+  final int pages;
+  final int totalItems;
+  const DiscogsLabelPage({
+    required this.releases,
+    required this.page,
+    required this.pages,
+    required this.totalItems,
   });
 }

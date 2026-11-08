@@ -27,7 +27,7 @@ import '../shell/dock.dart';
 import 'add_to_playlist.dart' show showAddToPlaylistSheet;
 import 'data/playlist_store.dart';
 import 'library_providers.dart';
-import 'library_search_page.dart';
+import '../discogs/label_page.dart';
 import 'song_row.dart';
 import 'song_select.dart';
 import 'artist_hub_page.dart';
@@ -609,15 +609,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                               ? null
                               : () {
                                   HapticFeedback.selectionClick();
-                                  ref
-                                          .read(libraryQueryProvider.notifier)
-                                          .state = label;
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          const LibrarySearchPage(),
-                                    ),
-                                  );
+                                  LabelPage.open(context, label);
                                 },
                         ),
                       ),
