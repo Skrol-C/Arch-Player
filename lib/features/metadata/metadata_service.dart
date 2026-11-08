@@ -1022,6 +1022,56 @@ class MetadataService {
     return LyricSource.lrclib;
   }
 
+  /// Word upgrade for embedded lyrics: the file carries lines but
+  /// no timings. Grafts network (or cached) word timings onto the
+  /// file's own lines when the line counts match exactly — a
+  /// mismatch means a different recording, never force it. The
+  /// merged doc is cached, so the lookup happens once. Never throws.
+  Future<LyricDoc?> upgradeWithWords(Song song, LyricDoc embedded) async {
+    final base = embedded.syncedLrc ?? embedded.plain ?? '';
+    final baseLines =
+        base.split('\n').where((l) => l.trim().isNotEmpty).length;
+    if (baseLines == 0) return null;
+    bool fits(LyricDoc d) {
+      if (!d.hasWords) return false;
+      final lines = documentFromWordTimings(d.wordTimings)?.lines;
+      return lines != null && lines.length == baseLines;
+    }
+
+    LyricDoc graft(LyricDoc words) => LyricDoc(
+          plain: embedded.plain,
+          syncedLrc: embedded.syncedLrc,
+          instrumental: embedded.instrumental,
+          wordTimings: words.wordTimings,
+          source: words.source,
+        );
+    try {
+      final cached = await _readLyricCache(song.id);
+      if (cached != null && fits(cached)) {
+        ArchLog.i('lyrics', 'words from cache for ${song.title}');
+        return graft(cached);
+      }
+      final net = await wordFirstDocFor(
+        title: song.title,
+        artist: song.artist,
+        album: song.album,
+        durationSecs: song.duration.inSeconds,
+      );
+      if (!fits(net)) {
+        if (net.hasWords || net.hasSynced || net.hasPlain) {
+          ArchLog.i('lyrics',
+              'word upgrade skipped (line mismatch) for ${song.title}');
+        }
+        return null;
+      }
+      await _writeLyricCache(song.id, graft(net));
+      ArchLog.i('lyrics', 'words grafted for ${song.title}');
+      return graft(net);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// AcoustID match for a chromaprint fingerprint (decoded in Rust,
   /// looked up here). Returns (title, artist) of the best recording,
   /// or null. POST, because fingerprints run long for full tracks.

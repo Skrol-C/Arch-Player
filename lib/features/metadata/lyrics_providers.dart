@@ -35,7 +35,19 @@ final lyricsDocProvider = FutureProvider.family<LyricDoc, int>((
   } catch (_) {}
   if (song.path.isNotEmpty) {
     final embedded = readEmbeddedLyrics(song.path);
-    if (embedded.hasSynced || embedded.hasPlain) return embedded;
+    if (embedded.hasSynced || embedded.hasPlain) {
+      if (embedded.hasWords) return embedded;
+      // Word upgrade: the file carries lines but no timings.
+      // Network words graft onto identical line counts only —
+      // a mismatch means a different recording, never force it.
+      try {
+        final upgraded = await ref
+            .watch(metadataServiceProvider)
+            .upgradeWithWords(song, embedded);
+        if (upgraded != null) return upgraded;
+      } catch (_) {}
+      return embedded;
+    }
   }
   try {
     return await ref
