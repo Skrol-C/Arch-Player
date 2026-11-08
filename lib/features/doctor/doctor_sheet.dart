@@ -1243,12 +1243,13 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
   Future<void> _poll() async {
     final svc = ref.read(metadataServiceProvider);
     final r = _r;
-    // Rounds 1+2 share one LRCLib fetch: a single response carries
-    // both syncedLines and lyricsfile words, so fetching twice
-    // doubles traffic for the same bytes.
+    // Rounds 1+2 share fetches: Zarz-LRC word-sync is tried first
+    // (concurrently with one LRCLib fetch) since a single Zarz
+    // response carries both synced lines and word timings; the
+    // best-words doc wins and the synced round reuses it.
     LyricDoc lrc = const LyricDoc();
     try {
-      lrc = await svc.lrclibDocFor(
+      lrc = await svc.wordFirstDocFor(
         artist: r.artist,
         title: r.title,
         album: r.album,
@@ -1605,6 +1606,7 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
       LyricSource.embedded => 'Embedded lyrics',
       LyricSource.lrclib => 'LRCLib',
       LyricSource.paxsenix => 'External source',
+      LyricSource.zarz => 'Zarz-LRC',
       LyricSource.none => '',
     };
   }

@@ -391,7 +391,9 @@ class TopTrack {
 /// embedded -> LRCLib -> none. Never throws, never lies about source.
 /// [paxsenix] marks PaxSenIX-sourced lines (incl. Musixmatch):
 /// display + cache ONLY, never embedded into files (their terms).
-enum LyricSource { embedded, lrclib, paxsenix, none }
+/// [zarz] marks Zarz-LRC word-sync (Apple Music catalog):
+/// same display + cache terms as PaxSenIX.
+enum LyricSource { embedded, lrclib, paxsenix, zarz, none }
 
 class LyricDoc {
   final String? plain;

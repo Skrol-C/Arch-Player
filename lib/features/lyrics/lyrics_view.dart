@@ -85,6 +85,7 @@ class _LyricsSlotState extends ConsumerState<LyricsSlot> {
       LyricSource.lrclib => 'Lyrics - LRCLib',
       // Third-party lanes (incl. Musixmatch): attributed, honest.
       LyricSource.paxsenix => 'Lyrics - external',
+      LyricSource.zarz => 'Lyrics - Zarz-LRC',
       LyricSource.none => '',
     };
     if (label.isEmpty) return const SizedBox.shrink();
