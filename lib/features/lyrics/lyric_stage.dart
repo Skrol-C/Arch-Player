@@ -489,14 +489,14 @@ class _TranslationLineState extends State<_TranslationLine>
       vsync: this,
       duration: const Duration(milliseconds: 2800),
     );
-    if (widget.animate) _anim.repeat();
+    if (widget.animate) _anim.repeat(reverse: true);
   }
 
   @override
   void didUpdateWidget(_TranslationLine old) {
     super.didUpdateWidget(old);
     if (widget.animate && !_anim.isAnimating) {
-      _anim.repeat();
+      _anim.repeat(reverse: true);
     } else if (!widget.animate && _anim.isAnimating) {
       _anim.stop();
     }
