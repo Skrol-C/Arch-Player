@@ -529,10 +529,6 @@ class _WordLine extends StatelessWidget {
   final bool backing;
   final VoidCallback onTap;
 
-  /// Entrance length per word: the elastic overshoot reads as a
-  /// bounce, and it always resolves inside the window.
-  static const popMs = 450;
-
   const _WordLine({
     super.key,
     required this.words,
@@ -557,9 +553,12 @@ class _WordLine extends StatelessWidget {
                   _PopWord(
                     key: ValueKey('pop-$i-${words[i].start}'),
                     text: words[i].text,
-                    poppedMs:
-                        (pos - words[i].start).inMilliseconds,
+                    ageMs: (pos - words[i].start).inMilliseconds,
+                    holdMs: words[i].end == null
+                        ? 0
+                        : (words[i].end! - words[i].start).inMilliseconds,
                     backing: backing,
+                    emphasis: _isEmphasis(words[i].text),
                   ),
               ],
             ),
@@ -583,20 +582,33 @@ class _WordLine extends StatelessWidget {
   }
 }
 
-/// One word of the whack-a-mole line. `poppedMs` is the word's age
-/// at build time: negative sleeps dim, the first 450ms bounce in
-/// with an elastic overshoot, older words rest landed. Fresh mounts
-/// of already-old words skip the entrance (seeks never replay it).
+/// One word of the whack-a-mole line. `ageMs` is the word's age
+/// at build time: negative sleeps dim, the first [popMs] bounce in,
+/// older words rest landed (glowing while a long hold sustains).
+/// Fresh mounts of already-old words skip every entrance (seeks
+/// never replay anything). Backing words sway instead of popping;
+/// ALL-CAPS and exclaimed words pop bigger.
 class _PopWord extends StatelessWidget {
   final String text;
-  final int poppedMs;
+  final int ageMs;
+  final int holdMs;
   final bool backing;
+  final bool emphasis;
+
+  /// Entrance length. Elastic overshoot reads as bounce; always
+  /// resolves inside a typical word window.
+  static const popMs = 450;
+
+  /// Holds at least this long earn the sustain glow.
+  static const holdThresholdMs = 1200;
 
   const _PopWord({
     super.key,
     required this.text,
-    required this.poppedMs,
+    required this.ageMs,
+    required this.holdMs,
     required this.backing,
+    required this.emphasis,
   });
 
   TextStyle _style(Color color, double size) => TextStyle(
@@ -608,7 +620,7 @@ class _PopWord extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (poppedMs < 0) {
+    if (ageMs < 0) {
       return Text(text,
           style: _style(
               Theme.of(context)
@@ -617,20 +629,57 @@ class _PopWord extends StatelessWidget {
                   .withValues(alpha: 0.55),
               22));
     }
-    if (poppedMs >= _WordLine.popMs) {
-      return Text(text, style: _style(archPink, 22));
+    final holding = holdMs >= holdThresholdMs && ageMs < holdMs;
+    final landed = Text(
+      text,
+      style: _style(archPink, 22).copyWith(
+        shadows: holding
+            ? const [
+                Shadow(color: archPink, blurRadius: 14),
+              ]
+            : null,
+      ),
+    );
+    if (ageMs >= popMs) return landed;
+    if (backing) {
+      // Chant sway: slides in from the side with a fade, no bounce.
+      return TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeOutCubic,
+        builder: (context, p, child) => Opacity(
+          opacity: p,
+          child: Transform.translate(
+            offset: Offset(14 * (1 - p), 0),
+            child: child,
+          ),
+        ),
+        child: landed,
+      );
     }
+    // Whack-a-mole pop; emphasis words rise higher and overshoot more.
+    final rise = emphasis ? 18.0 : 12.0;
+    final base = emphasis ? 0.35 : 0.5;
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: _WordLine.popMs),
+      duration: const Duration(milliseconds: popMs),
       curve: Curves.elasticOut,
       builder: (context, p, child) => Transform.translate(
-        offset: Offset(0, 12 * (1 - p)),
-        child: Transform.scale(scale: 0.5 + 0.5 * p, child: child),
+        offset: Offset(0, rise * (1 - p)),
+        child: Transform.scale(scale: base + (1 - base) * p, child: child),
       ),
-      child: Text(text, style: _style(archPink, 22)),
+      child: landed,
     );
   }
+}
+
+/// ALL-CAPS (2+ letters) or exclaimed words hit harder.
+bool _isEmphasis(String text) {
+  final t = text.trim();
+  if (t.length < 2) return false;
+  if (t.endsWith('!')) return true;
+  final letters = t.replaceAll(RegExp(r'[^A-Za-z]'), '');
+  return letters.length >= 2 && letters == letters.toUpperCase();
 }
 
 /// Every other line: past sinks, future waits. Style changes ride
