@@ -799,13 +799,36 @@ class MetadataService {
       final songs = ((m['results'] as Map?)?['songs'] as Map?)?['data'];
       final resources =
           ((m['resources'] as Map?)?['songs'] as Map?) ?? const {};
-      return zarzPickSongId(
-        songs is List ? songs : const [],
+      final list = songs is List ? songs : const [];
+      final id = zarzPickSongId(
+        list,
         resources,
         title: title,
         artist: artist,
         durationSecs: durationSecs,
       );
+      if (id.isEmpty) {
+        // Miss autopsy: first few candidates with the computed
+        // verdicts, so the rejecting filter names itself.
+        final probe = StringBuffer();
+        var n = 0;
+        for (final s in list) {
+          if (n >= 4 || s is! Map) continue;
+          final sid = (s['id'] as String?) ?? '';
+          final attrs =
+              resources[sid] is Map ? resources[sid]['attributes'] : null;
+          if (attrs is! Map) continue;
+          final an = (attrs['artist_name'] as String?) ?? '';
+          final nm = (attrs['name'] as String?) ?? '';
+          final dd = (attrs['duration_in_millis'] as num?)?.toInt() ?? 0;
+          probe.write(
+              '[$nm / $an ${dd ~/ 1000}s t=${normTitle(nm) == normTitle(title)} a=${artistsOverlap(an, artist)}] ');
+          n++;
+        }
+        ArchLog.i('zarz',
+            'miss: no catalog id for $artist - $title (${list.length} candidates): $probe');
+      }
+      return id;
     } catch (e) {
       if (e is _ZarzAuth) rethrow;
       return '';
