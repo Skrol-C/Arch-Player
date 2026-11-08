@@ -99,6 +99,41 @@ void main() {
     expect(doc.plain, 'line one\nline two');
   });
 
+  test('background lines parenthesize for the sway path', () {
+    final doc = zarzLyricsFromPayload(payload([
+      line(1200, [word('Hello', 1200, e: 1500)], end: 2000),
+    ]));
+    expect(doc.hasWords, isTrue);
+    // Backing content rides `backgroundLines` on the main line.
+    final withBg = zarzLyricsFromPayload({
+      'type': 'syllable',
+      'content': [
+        {
+          'timestamp': 1200,
+          'endtime': 2000,
+          'text': [word('Hello', 1200, e: 1500)],
+          'backgroundLines': [
+            {
+              'timestamp': 1300,
+              'endtime': 1900,
+              'text': [word('ooh', 1300, e: 1800)],
+            },
+          ],
+        },
+      ],
+    });
+    final m = jsonDecode(withBg.wordTimings!) as Map;
+    final lines = (m['lines'] as List).map((l) => l as Map).toList();
+    expect(lines.length, 2);
+    final texts = [
+      for (final l in lines)
+        ((l['w'] as List).map((w) => (w as List)[2] as String).join())
+          .trim(),
+    ];
+    expect(texts.any((t) => t.startsWith('(ooh')), isTrue);
+    expect(withBg.syncedLrc, contains('(ooh)'));
+  });
+
   test('empty and garbage miss', () {
     expect(zarzLyricsFromPayload({'type': 'syllable', 'content': []}).hasSynced,
         isFalse);

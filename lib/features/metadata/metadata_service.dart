@@ -857,10 +857,19 @@ class MetadataService {
         return const LyricDoc();
       }
       final doc = zarzLyricsFromPayload(jsonDecode(res.body) as Map);
+      var wordCount = 0;
+      var lineCount = 0;
+      try {
+        final wm = jsonDecode(doc.wordTimings ?? '') as Map;
+        for (final l in ((wm['lines'] as List?) ?? const [])) {
+          lineCount++;
+          wordCount += (((l as Map)['w'] as List?) ?? const []).length;
+        }
+      } catch (_) {}
       ArchLog.i(
         'zarz',
         doc.hasWords
-            ? 'hit: word-sync for $artist - $title'
+            ? 'hit: word-sync for $artist - $title ($wordCount words, $lineCount lines)'
             : doc.hasSynced
                 ? 'hit: synced (no words) for $artist - $title'
                 : doc.hasPlain
@@ -4804,8 +4813,8 @@ LyricDoc zarzLyricsFromPayload(Map m) {
     final content = (m['content'] as List?) ?? const [];
     final lines = <Map<String, Object>>[];
     final lrc = StringBuffer();
-    for (final l in content) {
-      if (l is! Map) continue;
+
+    void emitLine(Map l, {bool background = false}) {
       final lineStart = (l['timestamp'] as num?)?.toInt();
       final lineEnd = (l['endtime'] as num?)?.toInt();
       final details = (l['text'] as List?) ?? const [];
@@ -4822,7 +4831,7 @@ LyricDoc zarzLyricsFromPayload(Map m) {
           d['part'] == true,
         ));
       }
-      if (spans.isEmpty) continue;
+      if (spans.isEmpty) return;
       // Stage 2: join `part` pieces; word ends take a trailing space.
       final words = <List<Object?>>[];
       var buf = StringBuffer();
@@ -4847,7 +4856,14 @@ LyricDoc zarzLyricsFromPayload(Map m) {
       }
       words.removeWhere((w) =>
           (w[2] as String).trim().isEmpty || w[0] == null);
-      if (words.isEmpty) continue;
+      if (words.isEmpty) return;
+      // Backing lines read parenthesized: the stage sways them and
+      // sets them small, karaoke convention, no extra flags needed.
+      if (background) {
+        words.first[2] = '(${(words.first[2] as String).trimLeft()}';
+        final last = words.last;
+        last[2] = '${(last[2] as String).trimRight()}) ';
+      }
       final s = lineStart ?? (words.first[0] as int);
       var e = lineEnd ?? (words.last[1] as int?);
       // Missing ends inherit the next word's start (sweep holds),
@@ -4864,6 +4880,19 @@ LyricDoc zarzLyricsFromPayload(Map m) {
       lines.add({'s': s, 'e': e, 'w': words});
       lrc.writeln(
           '${_zarzLrcStamp(s)}${words.map((w) => w[2] as String).join().trimRight()}');
+    }
+
+    for (final l in content) {
+      if (l is! Map) continue;
+      emitLine(l);
+      // Background/ad-lib lines ride alongside: same treatment,
+      // parenthesized so the stage sways them small.
+      final bg = (l['backgroundLines'] as List?) ??
+          (l['backgroundlines'] as List?) ??
+          const [];
+      for (final b in bg) {
+        if (b is Map) emitLine(b, background: true);
+      }
     }
     if (lines.isEmpty) return const LyricDoc();
     return LyricDoc(

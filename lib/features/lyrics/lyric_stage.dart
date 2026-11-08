@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -621,6 +622,7 @@ class _PopWord extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Unsung: dim, waiting.
     if (ageMs < 0) {
       return Text(text,
           style: _style(
@@ -631,20 +633,26 @@ class _PopWord extends StatelessWidget {
               22));
     }
     final holding = holdMs >= holdThresholdMs && ageMs < holdMs;
-    final landed = Text(
-      text,
-      style: _style(archPink, 22).copyWith(
-        shadows: holding
-            ? const [
-                Shadow(color: archPink, blurRadius: 14),
-              ]
-            : null,
-      ),
-    );
-    if (ageMs >= popMs) return landed;
+    // Landed word base: pink with a soft drop shadow so type reads
+    // raised, never crayoned. Hold glow layers on top.
+    Widget landed([List<Shadow>? extra]) {
+      return Text(
+        text,
+        style: _style(archPink, 22).copyWith(
+          shadows: [
+            const Shadow(
+                color: Colors.black38, blurRadius: 6, offset: Offset(0, 2)),
+            ...?extra,
+          ],
+        ),
+      );
+    }
+
+    // Backing chants sway in from the side instead of popping.
     if (backing) {
-      // Chant sway: slides in from the side with a fade, no bounce.
+      if (ageMs >= popMs) return landed();
       return TweenAnimationBuilder<double>(
+        key: const ValueKey('sway'),
         tween: Tween(begin: 0, end: 1),
         duration: const Duration(milliseconds: 400),
         curve: Curves.easeOutCubic,
@@ -655,22 +663,62 @@ class _PopWord extends StatelessWidget {
             child: child,
           ),
         ),
-        child: landed,
+        child: landed(),
       );
     }
-    // Whack-a-mole pop; emphasis words rise higher and overshoot more.
-    final rise = emphasis ? 18.0 : 12.0;
-    final base = emphasis ? 0.35 : 0.5;
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: popMs),
-      curve: Curves.elasticOut,
-      builder: (context, p, child) => Transform.translate(
-        offset: Offset(0, rise * (1 - p)),
-        child: Transform.scale(scale: base + (1 - base) * p, child: child),
-      ),
-      child: landed,
-    );
+    // Whack-a-mole pop; emphasis words rise higher, overshoot more.
+    if (ageMs < popMs) {
+      final rise = emphasis ? 18.0 : 12.0;
+      final base = emphasis ? 0.35 : 0.5;
+      return TweenAnimationBuilder<double>(
+        key: const ValueKey('pop'),
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: popMs),
+        curve: Curves.elasticOut,
+        builder: (context, p, child) => Transform.translate(
+          offset: Offset(0, rise * (1 - p)),
+          child: Transform.scale(scale: base + (1 - base) * p, child: child),
+        ),
+        child: landed(),
+      );
+    }
+    // Held notes glow and float for the hold, both fading in and
+    // out. One tween per hold (one active at a time); after it the
+    // word rests plain and static.
+    if (holding) {
+      // Two gentle bobs across the hold, never more.
+      final cycles = (holdMs / 2000).clamp(1, 2).toDouble();
+      return TweenAnimationBuilder<double>(
+        key: const ValueKey('hold'),
+        tween: Tween(begin: 0, end: 1),
+        duration: Duration(milliseconds: holdMs),
+        curve: Curves.linear,
+        builder: (context, p, child) {
+          final fadeIn = (p / 0.15).clamp(0.0, 1.0);
+          final fadeOut = ((1 - p) / 0.25).clamp(0.0, 1.0);
+          final glow = fadeIn < fadeOut ? fadeIn : fadeOut;
+          return Transform.translate(
+            offset: Offset(0, 3 * math.sin(p * cycles * 2 * math.pi)),
+            child: Text(
+              text,
+              style: _style(archPink, 22).copyWith(
+                shadows: [
+                  const Shadow(
+                      color: Colors.black38,
+                      blurRadius: 6,
+                      offset: Offset(0, 2)),
+                  Shadow(
+                    color: archPink.withValues(alpha: 0.9 * glow),
+                    blurRadius: 4 + 10 * glow,
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    }
+    return landed();
   }
 }
 
