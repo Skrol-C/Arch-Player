@@ -34,11 +34,18 @@ class PulledTrack {
   /// keys stay on the queue artist; only display credit adopts this.
   final String artists;
 
+  /// Bytes written, measured on the staged file before publish. The
+  /// staged file is deleted by publish, and a content:// URI cannot
+  /// be stat'd afterwards, so this is the only chance to know it.
+  /// 0 when the read failed; the catalog treats 0 as unknown.
+  final int bytes;
+
   const PulledTrack({
     required this.path,
     required this.extId,
     required this.format,
     this.artists = '',
+    this.bytes = 0,
   });
 }
 
@@ -328,6 +335,12 @@ Future<PulledTrack> pullTrack({
   // ever a waypoint, never the destination.
   onPhase?.call(QueuePhase.publishing, 0.9);
   await migrateLegacyPulls();
+  // Size before publish: publish deletes the staged file, and the
+  // landed content:// URI cannot be stat'd from Dart afterwards.
+  var bytes = 0;
+  try {
+    bytes = await File(taggedPath).length();
+  } catch (_) {}
   final relPath = await _needleRelPath(
       album: album, artist: artist, releaseType: releaseType);
   final landed = await _publishStaged(
@@ -341,7 +354,8 @@ Future<PulledTrack> pullTrack({
       path: landed,
       extId: provider.id,
       format: format,
-      artists: resolvedArtists);
+      artists: resolvedArtists,
+      bytes: bytes);
 }
 
 /// Decrypt when the download result carries a key descriptor

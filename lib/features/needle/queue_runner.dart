@@ -198,6 +198,7 @@ Future<void> _runJob(
             path: landedPath,
             format: landedFormat,
             releaseType: job.releaseType,
+            bytes: pulled.bytes,
           ));
       container.read(needleGlowProvider.notifier).state = true;
       await Future<void>.delayed(const Duration(seconds: 2));
