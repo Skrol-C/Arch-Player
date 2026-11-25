@@ -90,13 +90,17 @@ abstract final class ArchNotify {
   /// Ongoing queue progress. Throttled to one update per second
   /// (or a 5% jump): the runner calls this on every phase tick
   /// and the notifier decides what the shade actually shows.
-  /// `artPath` is a local file (see JobArt): shown as the row's
-  /// large icon when present, text-only otherwise.
+  /// `headline` overrides the computed title (album pulls name the
+  /// album there); `body` is the detail line. `artPath` is a local
+  /// file (see JobArt): shown as the row's large icon when present,
+  /// text-only otherwise. An album batch shows the album's own art,
+  /// not the current track's, so the row stays stable.
   static Future<void> queueProgress({
-    required String title,
+    required String body,
     required int position,
     required int total,
     required double fraction,
+    String? headline,
     String? artPath,
   }) async {
     if (!_ready) return;
@@ -128,11 +132,13 @@ abstract final class ArchNotify {
               : FilePathAndroidBitmap(artPath),
         ),
       );
-      final label = total > 1 ? 'Pulling $position of $total' : 'Pulling';
+      final label = headline != null && headline.trim().isNotEmpty
+          ? headline.trim()
+          : (total > 1 ? 'Pulling $position of $total' : 'Pulling');
       await _plugin.show(
         id: queueId,
         title: label,
-        body: title,
+        body: body,
         notificationDetails: details,
         payload: needlePayload,
       );

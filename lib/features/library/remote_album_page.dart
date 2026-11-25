@@ -150,6 +150,7 @@ class _RemoteAlbumPageState extends ConsumerState<RemoteAlbumPage> {
     }
     final quality = ref.read(downloadQualityProvider);
     final queue = ref.read(downloadQueueProvider.notifier);
+    final batchId = queue.newBatchId();
     for (final t in missing) {
       queue.enqueue(
         title: t.title,
@@ -157,6 +158,7 @@ class _RemoteAlbumPageState extends ConsumerState<RemoteAlbumPage> {
         album: widget.albumTitle,
         art: cover,
         isrc: t.isrc,
+        batchId: batchId,
         providers: downloaders,
         quality: quality,
       );

@@ -80,18 +80,230 @@ class _QueuePane extends ConsumerWidget {
         ],
       );
     }
+    // Album batches collapse into one heading with their tracks
+    // underneath; standalone pulls stay exactly as they were.
+    final entries = _groupEntries(jobs);
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 48),
-      itemCount: jobs.length,
+      itemCount: entries.length,
       separatorBuilder: (_, _) => const SizedBox(height: 6),
-      itemBuilder: (_, i) => _JobRow(job: jobs[i]),
+      itemBuilder: (_, i) {
+        final e = entries[i];
+        if (e.batchId.isEmpty) return _JobRow(job: jobs[e.start]);
+        return _AlbumGroup(
+          batchId: e.batchId,
+          jobs: jobs.sublist(e.start, e.end),
+        );
+      },
+    );
+  }
+
+  /// Contiguous runs by batch id, in queue order. A batch keeps its
+  /// tracks together even when other pulls are enqueued between
+  /// them (the queue preserves insertion order).
+  List<({String batchId, int start, int end})> _groupEntries(
+      List<QueueJob> jobs) {
+    final out = <({String batchId, int start, int end})>[];
+    var i = 0;
+    while (i < jobs.length) {
+      final b = jobs[i].batchId;
+      if (b.isEmpty) {
+        out.add((batchId: '', start: i, end: i + 1));
+        i++;
+        continue;
+      }
+      var j = i;
+      while (j < jobs.length && jobs[j].batchId == b) {
+        j++;
+      }
+      out.add((batchId: b, start: i, end: j));
+      i = j;
+    }
+    return out;
+  }
+}
+
+/// One album pull: cover, album name, done count, aggregate bar,
+/// checkmark when every track landed. Expanding reveals the
+/// ordinary per-track rows - the tracks themselves are unchanged
+/// individual jobs.
+class _AlbumGroup extends ConsumerStatefulWidget {
+  final String batchId;
+  final List<QueueJob> jobs;
+  const _AlbumGroup({required this.batchId, required this.jobs});
+
+  @override
+  ConsumerState<_AlbumGroup> createState() => _AlbumGroupState();
+}
+
+class _AlbumGroupState extends ConsumerState<_AlbumGroup> {
+  bool _expanded = true;
+
+  int get _done => widget.jobs
+      .where((j) =>
+          j.state == QueueState.done || j.state == QueueState.failed)
+      .length;
+  int get _landed =>
+      widget.jobs.where((j) => j.state == QueueState.done).length;
+  int get _failed =>
+      widget.jobs.where((j) => j.state == QueueState.failed).length;
+  bool get _complete => _done >= widget.jobs.length;
+
+  double get _fraction {
+    if (widget.jobs.isEmpty) return 0;
+    var sum = 0.0;
+    for (final j in widget.jobs) {
+      if (j.state == QueueState.done) {
+        sum += 1;
+      } else if (j.state == QueueState.active) {
+        sum += j.progress.clamp(0.0, 0.95);
+      }
+    }
+    return (sum / widget.jobs.length).clamp(0.0, 1.0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final first = widget.jobs.first;
+    final album = first.album.isEmpty ? 'Album' : first.album;
+    final art = [
+      for (final j in widget.jobs)
+        if (j.art.isNotEmpty) j.art,
+    ].firstOrNull;
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 10, 8, 10),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: art != null
+                        ? CachedNetworkImage(
+                            imageUrl: art,
+                            width: 56,
+                            height: 56,
+                            fit: BoxFit.cover,
+                            memCacheWidth: 112,
+                            errorWidget: (ctx, _, _) =>
+                                _groupArtFallback(ctx),
+                          )
+                        : _groupArtFallback(context),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          album,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 16,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _complete
+                              ? (_failed == 0
+                                  ? '${widget.jobs.length} of ${widget.jobs.length} landed'
+                                  : '$_landed of ${widget.jobs.length} landed, $_failed failed')
+                              : '$_done of ${widget.jobs.length} · ${first.artist}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: scheme.onSurfaceVariant,
+                            fontSize: 13,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(3),
+                          child: LinearProgressIndicator(
+                            value: _complete ? 1 : _fraction,
+                            minHeight: 5,
+                            backgroundColor:
+                                scheme.onSurface.withValues(alpha: 0.08),
+                            valueColor: AlwaysStoppedAnimation(
+                              _complete && _failed > 0
+                                  ? scheme.onSurfaceVariant
+                                  : archPink,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  if (_complete)
+                    Icon(
+                      _failed == 0
+                          ? Icons.check_circle_rounded
+                          : Icons.error_outline_rounded,
+                      color: _failed == 0 ? archPink : scheme.onSurfaceVariant,
+                      size: 22,
+                    ),
+                  IconButton(
+                    onPressed: () =>
+                        setState(() => _expanded = !_expanded),
+                    icon: Icon(
+                      _expanded
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              child: Column(
+                children: [
+                  for (final j in widget.jobs) ...[
+                    _JobRow(job: j, compact: true),
+                    if (j != widget.jobs.last) const SizedBox(height: 6),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _groupArtFallback(BuildContext context) {
+    return Container(
+      width: 56,
+      height: 56,
+      color: Theme.of(context).colorScheme.surface,
+      child: Icon(Icons.album_outlined,
+          color: Theme.of(context).colorScheme.onSurfaceVariant),
     );
   }
 }
 
 class _JobRow extends ConsumerWidget {
   final QueueJob job;
-  const _JobRow({required this.job});
+
+  /// Inside an album group: tighter padding, smaller art, and the
+  /// row does not need to repeat the album context its heading
+  /// already carries.
+  final bool compact;
+  const _JobRow({required this.job, this.compact = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -114,16 +326,19 @@ class _JobRow extends ConsumerWidget {
     };
     return Container(
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(18),
+        color: compact
+            ? Colors.transparent
+            : Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(compact ? 14 : 18),
       ),
       // Own transparent Material (invisible-splash exceptions).
       child: Material(
         type: MaterialType.transparency,
         child: ListTile(
-        contentPadding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+        contentPadding: EdgeInsets.fromLTRB(
+            compact ? 6 : 10, compact ? 2 : 6, 6, compact ? 2 : 6),
         leading: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(compact ? 9 : 12),
           child: job.art.isNotEmpty
               ? CachedNetworkImage(
             memCacheWidth: 112,
@@ -131,8 +346,8 @@ class _JobRow extends ConsumerWidget {
             maxWidthDiskCache: 512,
             maxHeightDiskCache: 512,
                   imageUrl: job.art,
-                  width: 56,
-                  height: 56,
+                  width: compact ? 40 : 56,
+                  height: compact ? 40 : 56,
                   fit: BoxFit.cover,
                   errorWidget: (ctx, _, _) => _fallbackArt(ctx, ref),
                 )
@@ -142,8 +357,9 @@ class _JobRow extends ConsumerWidget {
           job.title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-              fontWeight: FontWeight.w700, fontSize: 16),
+          style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: compact ? 14 : 16),
         ),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -156,9 +372,9 @@ class _JobRow extends ConsumerWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  fontSize: 13),
+                  fontSize: compact ? 12 : 13),
             ),
-            const SizedBox(height: 6),
+            SizedBox(height: compact ? 3 : 6),
             if (job.state == QueueState.active) ...[
               ClipRRect(
                 borderRadius: BorderRadius.circular(3),

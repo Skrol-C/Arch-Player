@@ -29,6 +29,12 @@ class QueueJob {
   final String album;
   final String art;
   final String isrc;
+
+  /// Album-batch identity: jobs queued together from one album share
+  /// this id and render under one album heading in Needle and in the
+  /// shade. Empty = a standalone track, presented exactly as before.
+  final String batchId;
+
   final List<({String id, String name})> providers;
   final int attempt;
   final String quality;
@@ -45,6 +51,7 @@ class QueueJob {
     this.album = '',
     this.art = '',
     this.isrc = '',
+    this.batchId = '',
     required this.providers,
     this.attempt = 0,
     required this.quality,
@@ -74,6 +81,7 @@ class QueueJob {
         album: album,
         art: art,
         isrc: isrc,
+        batchId: batchId,
         providers: providers,
         attempt: attempt ?? this.attempt,
         quality: quality,
@@ -91,6 +99,7 @@ class QueueJob {
         'album': album,
         'art': art,
         'isrc': isrc,
+        if (batchId.isNotEmpty) 'batch': batchId,
         'providers': [
           for (final p in providers) {'id': p.id, 'name': p.name},
         ],
@@ -133,6 +142,7 @@ class QueueJob {
         album: (e['album'] as String?) ?? '',
         art: (e['art'] as String?) ?? '',
         isrc: (e['isrc'] as String?) ?? '',
+        batchId: (e['batch'] as String?) ?? '',
         providers: providers,
         attempt: (e['attempt'] as num?)?.toInt() ?? 0,
         quality: (e['quality'] as String?) ?? NeedlePrefs.qualityLossless,
@@ -220,6 +230,7 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
     String album = '',
     String art = '',
     String isrc = '',
+    String batchId = '',
     required List<InstalledExtension> providers,
     String? providerId,
     String? quality,
@@ -244,6 +255,7 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
       album: album,
       art: art,
       isrc: isrc,
+      batchId: batchId,
       providers: [
         for (final p in ordered) (id: p.id, name: p.displayName),
       ],
@@ -327,6 +339,11 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
 
   int get activeCount =>
       state.where((j) => j.state == QueueState.active).length;
+
+  /// New album-batch id. Callers stamp every track of one album pull
+  /// with it so Needle and the shade can present them together.
+  String newBatchId() =>
+      'b${DateTime.now().millisecondsSinceEpoch}-${_seq++}';
   int get pendingCount => state
       .where((j) =>
           j.state == QueueState.queued || j.state == QueueState.active)

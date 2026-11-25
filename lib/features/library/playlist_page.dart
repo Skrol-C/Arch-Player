@@ -238,6 +238,9 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
     }
     final quality = ref.read(downloadQualityProvider);
     final queue = ref.read(downloadQueueProvider.notifier);
+    // Album pulls carry one batch id so Needle and the shade present
+    // them as one album; playlist pulls stay individual tracks.
+    final batchId = widget.kind == 'album' ? queue.newBatchId() : '';
     for (final t in missing) {
       queue.enqueue(
         title: t.name,
@@ -245,6 +248,7 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
         album: widget.kind == 'album' ? widget.name : '',
         art: t.art,
         isrc: t.isrc,
+        batchId: batchId,
         providers: downloaders,
         providerId: widget.providerId,
         quality: quality,

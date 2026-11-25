@@ -94,6 +94,11 @@ Future<void> _runJob(
   // remote cover downloads here, then every progress update
   // reuses the local file. Null stays text-only, never blocks.
   final artPath = await JobArt.resolve(job.art, job.id);
+  // Album batches keep one art row: the album cover, resolved by
+  // its own batch id so it survives per-track art being empty.
+  final batchArt = job.batchId.isEmpty
+      ? null
+      : await JobArt.resolve(job.art, job.batchId);
   while (true) {
     if (!container.read(downloadQueueProvider).any((j) => j.id == job.id)) {
       return;
@@ -139,20 +144,48 @@ Future<void> _runJob(
           // Shade progress, throttled inside the notifier: the
           // runner ticks fast and the shade updates at most 1Hz.
           final rows = container.read(downloadQueueProvider);
-          var finished = 0;
-          for (final r in rows) {
-            if (r.state == QueueState.done ||
-                r.state == QueueState.failed) {
-              finished++;
+          if (job.batchId.isNotEmpty) {
+            // Album batch: the headline is the album, the body names
+            // the track and its position, the bar spans the album.
+            final siblings = [
+              for (final r in rows)
+                if (r.batchId == job.batchId) r,
+            ];
+            var finished = 0;
+            for (final r in siblings) {
+              if (r.state == QueueState.done ||
+                  r.state == QueueState.failed) {
+                finished++;
+              }
             }
+            final total = siblings.length.clamp(1, 999);
+            final pos = (finished + 1).clamp(1, total);
+            final fraction = ((finished + progress.clamp(0.0, 1.0)) / total)
+                .clamp(0.0, 1.0);
+            unawaited(ArchNotify.queueProgress(
+              headline: job.album.isNotEmpty ? job.album : 'Album',
+              body: '$pos of $total · ${job.title}',
+              position: pos,
+              total: total,
+              fraction: fraction,
+              artPath: batchArt,
+            ));
+          } else {
+            var finished = 0;
+            for (final r in rows) {
+              if (r.state == QueueState.done ||
+                  r.state == QueueState.failed) {
+                finished++;
+              }
+            }
+            unawaited(ArchNotify.queueProgress(
+              body: job.title,
+              position: (finished + 1).clamp(1, rows.length.clamp(1, 999)),
+              total: rows.length.clamp(1, 999),
+              fraction: progress,
+              artPath: artPath,
+            ));
           }
-          unawaited(ArchNotify.queueProgress(
-            title: job.title,
-            position: (finished + 1).clamp(1, rows.length.clamp(1, 999)),
-            total: rows.length.clamp(1, 999),
-            fraction: progress,
-            artPath: artPath,
-          ));
         },
       );
       landedPath = pulled.path;
