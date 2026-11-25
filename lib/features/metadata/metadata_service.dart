@@ -165,6 +165,10 @@ class DzAlbumTrack {
   final String isrc;
   final String artist;
 
+  /// Featured/collaborating artists from the provider, in order.
+  /// Joined with [artist] by callers that need a display credit.
+  final List<String> contributors;
+
   const DzAlbumTrack({
     required this.rank,
     required this.title,
@@ -172,7 +176,20 @@ class DzAlbumTrack {
     this.durationSecs = 0,
     this.isrc = '',
     this.artist = '',
+    this.contributors = const [],
   });
+
+  /// The track's own credit: main artist plus contributors, deduped.
+  /// Empty when the lane carried nothing (callers fall back).
+  String get credit {
+    final names = <String>[];
+    if (artist.trim().isNotEmpty) names.add(artist.trim());
+    for (final c in contributors) {
+      final n = c.trim();
+      if (n.isNotEmpty && !names.contains(n)) names.add(n);
+    }
+    return names.join(', ');
+  }
 }
 
 /// Apple catalog 401 inside the Zarz lane: refresh the scraped
@@ -3288,6 +3305,10 @@ class MetadataService {
               durationSecs: (m['duration'] as num?)?.toInt() ?? 0,
               isrc: (m['isrc'] as String?) ?? '',
               artist: ((m['artist'] as Map?)?['name'] as String?) ?? '',
+              contributors: [
+                for (final c in (m['contributors'] as List?) ?? const [])
+                  if (c is Map) ((c['name'] as String?) ?? ''),
+              ]..removeWhere((n) => n.isEmpty),
             ),
           );
         }
@@ -4430,6 +4451,22 @@ class MetadataService {
     }
   }
 
+  /// MusicBrainz artist credit for one track: names joined with
+  /// their own joinphrases ("A feat. B"), so a collaboration reads
+  /// exactly as the release credits it. Empty when absent.
+  static String _mbTrackCredit(Map m) {
+    final credits = (m['artist-credit'] as List?) ?? const [];
+    final buf = StringBuffer();
+    for (final c in credits) {
+      if (c is! Map) continue;
+      final name = (c['name'] as String?)?.trim() ?? '';
+      if (name.isEmpty) continue;
+      buf.write(name);
+      buf.write((c['joinphrase'] as String?) ?? '');
+    }
+    return buf.toString().trim();
+  }
+
   Future<List<AlbumTrack>> _dzAlbumTracks(String artist, String album) async {
     final id = await _dzAlbumId(artist, album);
     if (id == 0) return const [];
@@ -4445,8 +4482,23 @@ class MetadataService {
           position: ((t as Map)['track_position'] as num?)?.toInt() ?? ++pos,
           title: ((t)['title'] as String?) ?? 'Unknown track',
           durationSecs: ((t)['duration'] as num?)?.toInt() ?? 0,
+          artist: _dzTrackCredit(t),
         ),
     ];
+  }
+
+  /// Deezer track credit: main artist plus contributing artists, in
+  /// provider order. This is the track's own credit, not the album's.
+  static String _dzTrackCredit(Map t) {
+    final names = <String>[];
+    final main = (t['artist'] as Map?)?['name'] as String?;
+    if (main != null && main.trim().isNotEmpty) names.add(main.trim());
+    for (final c in (t['contributors'] as List?) ?? const []) {
+      if (c is! Map) continue;
+      final n = (c['name'] as String?)?.trim() ?? '';
+      if (n.isNotEmpty && !names.contains(n)) names.add(n);
+    }
+    return names.join(', ');
   }
 
   /// MB tracklist + credit rels in one release lookup
@@ -4532,6 +4584,7 @@ class MetadataService {
             position: (m['position'] as num?)?.toInt() ?? out.length + 1,
             title: (m['title'] as String?) ?? 'Unknown track',
             durationSecs: lenMs > 0 ? lenMs ~/ 1000 : 0,
+            artist: _mbTrackCredit(m),
           ),
         );
         final relations = (m['relations'] as List?) ?? [];
@@ -4584,6 +4637,7 @@ class MetadataService {
             position: ((e as Map)['p'] as num?)?.toInt() ?? 0,
             title: (e['t'] as String?) ?? 'Unknown track',
             durationSecs: (e['d'] as num?)?.toInt() ?? 0,
+            artist: (e['a'] as String?) ?? '',
           ),
       ];
     } catch (_) {
@@ -4625,7 +4679,12 @@ class MetadataService {
           'v': _schema,
           'tracks': [
             for (final t in tracks)
-              {'p': t.position, 't': t.title, 'd': t.durationSecs},
+              {
+                'p': t.position,
+                't': t.title,
+                'd': t.durationSecs,
+                if (t.artist.isNotEmpty) 'a': t.artist,
+              },
           ],
           'credits': [
             for (final c in credits) {'n': c.name, 'r': c.role, 'm': c.mbid},

@@ -144,13 +144,11 @@ Future<void> _runJob(
           // Shade progress, throttled inside the notifier: the
           // runner ticks fast and the shade updates at most 1Hz.
           final rows = container.read(downloadQueueProvider);
-          if (job.batchId.isNotEmpty) {
-            // Album batch: the headline is the album, the body names
-            // the track and its position, the bar spans the album.
-            final siblings = [
-              for (final r in rows)
-                if (r.batchId == job.batchId) r,
-            ];
+          final siblings = [
+            for (final r in rows)
+              if (r.batchId == job.batchId) r,
+          ];
+          if (siblings.length > 1 && job.album.isNotEmpty) {
             var finished = 0;
             for (final r in siblings) {
               if (r.state == QueueState.done ||

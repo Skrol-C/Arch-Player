@@ -49,12 +49,17 @@ class _DisplayTrack {
   final int position;
   final String title;
   final int durationSecs;
+
+  /// The track's own credit from the resolved tracklist; empty when
+  /// the lane carried none. Album artist is the fallback at pull time.
+  final String artist;
   final Song? song;
 
   const _DisplayTrack({
     required this.position,
     required this.title,
     required this.durationSecs,
+    this.artist = '',
     required this.song,
   });
 }
@@ -380,6 +385,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                 position: t.position,
                 title: t.title,
                 durationSecs: t.durationSecs,
+                artist: t.artist,
                 song: ownedFor(t),
               ),
           ]
@@ -482,7 +488,11 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
       for (final t in missing) {
         queue.enqueue(
           title: t.title,
-          artist: album.artist,
+          // Track's own credit first, album artist last. This is the
+          // same chain the search path uses; empty never invents one.
+          artist: t.artist.trim().isNotEmpty
+              ? t.artist.trim()
+              : album.artist,
           album: album.title,
           art: art,
           batchId: batchId,

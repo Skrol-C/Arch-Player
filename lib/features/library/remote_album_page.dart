@@ -154,7 +154,11 @@ class _RemoteAlbumPageState extends ConsumerState<RemoteAlbumPage> {
     for (final t in missing) {
       queue.enqueue(
         title: t.title,
-        artist: t.artist.isEmpty ? widget.artistName : t.artist,
+        // The track's own credit wins (provider artist + contributors),
+        // then the album artist, then the page. Empty stays empty.
+        artist: t.credit.trim().isNotEmpty
+            ? t.credit.trim()
+            : widget.artistName,
         album: widget.albumTitle,
         art: cover,
         isrc: t.isrc,

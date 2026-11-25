@@ -103,11 +103,16 @@ class _QueuePane extends ConsumerWidget {
   /// them (the queue preserves insertion order).
   List<({String batchId, int start, int end})> _groupEntries(
       List<QueueJob> jobs) {
+    // A batch of one is just a track: no heading for singles.
+    final counts = <String, int>{};
+    for (final j in jobs) {
+      counts[j.batchId] = (counts[j.batchId] ?? 0) + 1;
+    }
     final out = <({String batchId, int start, int end})>[];
     var i = 0;
     while (i < jobs.length) {
       final b = jobs[i].batchId;
-      if (b.isEmpty) {
+      if ((counts[b] ?? 0) <= 1) {
         out.add((batchId: '', start: i, end: i + 1));
         i++;
         continue;
@@ -317,13 +322,17 @@ class _JobRow extends ConsumerWidget {
       QueuePhase.decrypting => 'Unlocking',
       QueuePhase.publishing => 'Landing',
     };
-    final status = switch (job.state) {
-      QueueState.queued => 'Queued',
-      QueueState.active => '$phase$pct',
-      QueueState.paused => 'Paused',
-      QueueState.done => 'Landed',
-      QueueState.failed => job.error ?? 'Failed',
-    };
+    final needsVerify = job.state == QueueState.failed &&
+        (job.error ?? '').startsWith('Needs verification: ');
+    final status = needsVerify
+        ? 'Verification needed'
+        : switch (job.state) {
+            QueueState.queued => 'Queued',
+            QueueState.active => '$phase$pct',
+            QueueState.paused => 'Paused',
+            QueueState.done => 'Landed',
+            QueueState.failed => job.error ?? 'Failed',
+          };
     return Container(
       decoration: BoxDecoration(
         color: compact
@@ -483,7 +492,20 @@ class _JobRow extends ConsumerWidget {
           child: Icon(Icons.check_circle_rounded, color: archPink),
         );
       case QueueState.failed:
-        // Verify-gated pulls complete their grant here, then retry.
+        // Verify-gated pulls are not a dead end: name the action and
+        // run the grant flow inline, then resume the pull.
+        if ((job.error ?? '').startsWith('Needs verification: ')) {
+          return TextButton(
+            onPressed: () => _retry(context, ref, queue),
+            child: const Text(
+              'Verify',
+              style: TextStyle(
+                color: archPink,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          );
+        }
         return IconButton(
           tooltip: 'Retry',
           onPressed: () => _retry(context, ref, queue),

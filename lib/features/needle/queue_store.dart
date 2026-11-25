@@ -30,9 +30,9 @@ class QueueJob {
   final String art;
   final String isrc;
 
-  /// Album-batch identity: jobs queued together from one album share
-  /// this id and render under one album heading in Needle and in the
-  /// shade. Empty = a standalone track, presented exactly as before.
+  /// Album-batch identity. Every job belongs to a batch: a multi-track
+  /// album pull shares one id, a single pull is a batch of one. Needle
+  /// renders a heading only when a batch holds more than one track.
   final String batchId;
 
   final List<({String id, String name})> providers;
@@ -248,6 +248,10 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
       });
     }
     final id = 'q${DateTime.now().millisecondsSinceEpoch}-${_seq++}';
+    // First-class batches: every job carries an id. Callers that
+    // queue an album pass one for the whole batch; a single pull
+    // gets its own batch of one (rendered as a plain row).
+    final bid = batchId.isEmpty ? newBatchId() : batchId;
     final job = QueueJob(
       id: id,
       title: title,
@@ -255,7 +259,7 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
       album: album,
       art: art,
       isrc: isrc,
-      batchId: batchId,
+      batchId: bid,
       providers: [
         for (final p in ordered) (id: p.id, name: p.displayName),
       ],

@@ -75,10 +75,16 @@ class AlbumTrack {
   final String title;
   final int durationSecs;
 
+  /// The track's OWN credit ("A, B feat. C") when the lane carried
+  /// one. Empty = unknown; callers fall back to the album artist.
+  /// Identity rule everywhere: track > album > page.
+  final String artist;
+
   const AlbumTrack({
     required this.position,
     required this.title,
     this.durationSecs = 0,
+    this.artist = '',
   });
 }
 
