@@ -13,7 +13,6 @@ import '../library/album_page.dart' show AlbumPage;
 import '../library/artist_page.dart';
 import '../library/library_providers.dart';
 import '../library/remote_album_page.dart';
-import '../needle/download_sheet.dart' show showDownloadSheet;
 import '../shell/dock.dart';
 import 'discogs_roster.dart';
 import 'discogs_service.dart';
@@ -636,11 +635,11 @@ class _LabelPageState extends ConsumerState<LabelPage> {
   /// Needle pull. The remote album page stays reachable from long
   /// presses so browsing never steals the pull (down = owned-and-
   /// playing grammar, hold = browse).
+  /// A catalogue row is a record, not a recording: never enqueue its
+  /// title as a track. Owned records open locally; unknown ones open
+  /// the remote album page, which has the real tracklist and pull-all.
   Future<void> _openRelease(
-          BuildContext context, DiscogsLabelRelease r) async =>
-      _ownedRelease(context, r);
-
-  void _ownedRelease(BuildContext context, DiscogsLabelRelease r) {
+      BuildContext context, DiscogsLabelRelease r) async {
     HapticFeedback.selectionClick();
     final album = _ownedAlbum(context, r);
     if (album != null) {
@@ -649,14 +648,8 @@ class _LabelPageState extends ConsumerState<LabelPage> {
       ));
       return;
     }
-    unawaited(showDownloadSheet(
-      context,
-      ref,
-      title: r.title,
-      artist: r.artist,
-      album: r.title,
-      art: r.thumbUrl,
-    ));
+    if (r.artist.trim().isEmpty || r.title.trim().isEmpty) return;
+    RemoteAlbumPage.open(context, r.artist, r.title);
   }
 
   void _browseRelease(DiscogsLabelRelease r) {

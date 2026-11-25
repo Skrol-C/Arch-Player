@@ -1203,6 +1203,8 @@ class _RowState extends ConsumerState<_Row> {
     // Search pulls go through the download sheet (provider +
     // quality choice); the queue, router, and hub retry live
     // downstream. Verify grants complete from the hub row.
+    // Track-only: a collection's title is not a recording.
+    if (widget.hit.kind != 'track') return;
     if (_pulling || _done) return;
     setState(() => _pulling = true);
     HapticFeedback.selectionClick();
@@ -1578,12 +1580,16 @@ class _RowState extends ConsumerState<_Row> {
               subtitle: hit.name,
               value: 'playlist',
             ),
-          MenuAction(
-            icon: CupertinoIcons.cloud_download,
-            label: 'Download',
-            subtitle: hit.artists.isNotEmpty ? hit.artists : null,
-            value: 'pull',
-          ),
+          // Track-only: an album or playlist hit is a collection,
+          // not a recording. Queuing its title as one job would file
+          // an album name as a song (and pull the wrong thing).
+          if (isTrack)
+            MenuAction(
+              icon: CupertinoIcons.cloud_download,
+              label: 'Download',
+              subtitle: hit.artists.isNotEmpty ? hit.artists : null,
+              value: 'pull',
+            ),
           const MenuAction(
             icon: CupertinoIcons.person,
             label: 'View artist',
