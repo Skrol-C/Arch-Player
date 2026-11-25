@@ -263,7 +263,10 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
       releaseType: releaseType,
     );
     state = [...state, job];
-    ArchLog.i('queue', 'enqueued $title ($id, ${job.providers.length} providers)');
+    ArchLog.i(
+        'queue',
+        'enqueued $title ($id${batchId.isEmpty ? '' : ', batch $batchId'}, '
+        '${job.providers.length} providers)');
     _save();
     return id;
   }
