@@ -17,6 +17,9 @@ import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../metadata/metadata_providers.dart';
 import '../needle/download_sheet.dart' show showDownloadSheet;
+import '../needle/needle_store.dart';
+import '../needle/queue_runner.dart';
+import '../needle/queue_store.dart';
 import '../player/format_marks.dart';
 import '../player/morph_icon.dart';
 import '../player/play_guarded.dart';
@@ -447,6 +450,58 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
       await showAddToPlaylistSheet(ref, context, ordered, pending: pending);
     }
 
+    /// Album download: every track in the tracklist you do not own,
+    /// queued as one batch so Needle and the shade group them under
+    /// the album. Tracks themselves stay ordinary jobs.
+    Future<void> downloadMissing() async {
+      HapticFeedback.selectionClick();
+      final missing = [
+        for (final t in displayTracks)
+          if (t.song == null) t,
+      ];
+      if (missing.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Everything here is already yours.')),
+        );
+        return;
+      }
+      final downloaders = [
+        for (final p in ref.read(installedExtensionsProvider))
+          if (p.enabled && p.roles.contains('download')) p,
+      ];
+      if (downloaders.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No download provider enabled')),
+        );
+        return;
+      }
+      final quality = ref.read(downloadQualityProvider);
+      final queue = ref.read(downloadQueueProvider.notifier);
+      final batchId = queue.newBatchId();
+      final art = hireUrl ?? '';
+      for (final t in missing) {
+        queue.enqueue(
+          title: t.title,
+          artist: album.artist,
+          album: album.title,
+          art: art,
+          batchId: batchId,
+          providers: downloaders,
+          quality: quality,
+          releaseType: facts?.releaseType ?? '',
+        );
+      }
+      runQueue(ProviderScope.containerOf(context, listen: false));
+      ArchLog.i('album',
+          'download missing "${album.title}": ${missing.length} queued');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'Queued ${missing.length} from ${album.title} — watch it in Needle'),
+        ),
+      );
+    }
+
     final selecting = _armed;
     final collapsed = ref.watch(pillCollapsedProvider);
     final bottomClear = selecting
@@ -524,7 +579,10 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                             HapticFeedback.selectionClick();
                             play(true);
                           },
-                          onAdd: addAll,
+                          onDownload: downloadMissing,
+                          missingCount: displayTracks
+                              .where((t) => t.song == null)
+                              .length,
                         ),
                       ),
                       if (blurb != null && blurb.isNotEmpty)
@@ -1077,21 +1135,24 @@ class _HiResArtState extends ConsumerState<_HiResArt> {
   }
 }
 
-/// Sticky controls row (WA0029): shuffle + pink Play + add-all,
-/// pinned under the mini header while tracks scroll beneath.
+/// Sticky controls row (WA0029): shuffle + pink Play + album
+/// download, pinned under the mini header while tracks scroll
+/// beneath. Download queues every track you do not own.
 class _ControlsHeader extends SliverPersistentHeaderDelegate {
   final Color wash;
   final bool showPause;
   final VoidCallback onPlayPause;
   final VoidCallback onShuffle;
-  final VoidCallback onAdd;
+  final VoidCallback onDownload;
+  final int missingCount;
 
   const _ControlsHeader({
     required this.wash,
     required this.showPause,
     required this.onPlayPause,
     required this.onShuffle,
-    required this.onAdd,
+    required this.onDownload,
+    this.missingCount = 0,
   });
 
   @override
@@ -1170,7 +1231,7 @@ class _ControlsHeader extends SliverPersistentHeaderDelegate {
           ),
           const SizedBox(width: 12),
           GestureDetector(
-            onTap: onAdd,
+            onTap: onDownload,
             child: Container(
               width: 52,
               height: 52,
@@ -1183,8 +1244,41 @@ class _ControlsHeader extends SliverPersistentHeaderDelegate {
                         .onSurface
                         .withValues(alpha: 0.08)),
               ),
-              child: Icon(Icons.add_rounded,
-                  color: Theme.of(context).colorScheme.onSurface, size: 24),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Icon(
+                    missingCount > 0
+                        ? Icons.cloud_download_outlined
+                        : Icons.check_circle_outline_rounded,
+                    color: missingCount > 0
+                        ? Theme.of(context).colorScheme.onSurface
+                        : archPink,
+                    size: 24,
+                  ),
+                  if (missingCount > 0)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 4, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: archPink,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '$missingCount',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ],
@@ -1194,7 +1288,9 @@ class _ControlsHeader extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(_ControlsHeader old) =>
-      wash != old.wash || showPause != old.showPause;
+      wash != old.wash ||
+      showPause != old.showPause ||
+      missingCount != old.missingCount;
 }
 
 /// Editorial blurb with MORE expander. Hidden when neither source
