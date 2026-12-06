@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
+import '../needle/needle_store.dart';
 import '../player/play_guarded.dart';
 import '../player/player_providers.dart';
 import '../shell/dock.dart';
@@ -21,7 +22,12 @@ import 'song_row.dart';
 /// sort riding in the bar. Own query state — leaving never pollutes
 /// anything behind it.
 class LibrarySearchPage extends ConsumerStatefulWidget {
-  const LibrarySearchPage({super.key});
+  /// Limit results to pulls under the Needle root (plus the legacy
+  /// Arch Player folder). The catalog opens this so its search cannot
+  /// surface songs that were never pulled.
+  final bool needleOnly;
+
+  const LibrarySearchPage({super.key, this.needleOnly = false});
 
   @override
   ConsumerState<LibrarySearchPage> createState() => _LibrarySearchPageState();
@@ -49,9 +55,25 @@ class _LibrarySearchPageState extends ConsumerState<LibrarySearchPage> {
     });
   }
 
+  /// Same root rule the catalog uses: the configured Needle folder
+  /// plus the legacy Arch Player folder, so grandfathered pulls stay
+  /// searchable.
+  List<Song> _needleOnly(List<Song> songs) {
+    final root = ref.watch(needleRootProvider).trim().toLowerCase();
+    final needle = '/$root/';
+    const legacy = '/arch player/';
+    return [
+      for (final s in songs)
+        if (s.path.toLowerCase().contains(needle) ||
+            s.path.toLowerCase().contains(legacy))
+          s,
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final songs = ref.watch(songsProvider).value ?? [];
+    final all = ref.watch(songsProvider).value ?? [];
+    final songs = widget.needleOnly ? _needleOnly(all) : all;
     final current = ref.watch(currentSongProvider).value;
     final collapsed = ref.watch(pillCollapsedProvider);
     final bottomClear = collapsed

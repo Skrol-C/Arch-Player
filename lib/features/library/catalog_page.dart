@@ -3,29 +3,39 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 
+import '../../core/glass.dart';
 import '../../core/models.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
+import '../jobs/jobs_page.dart';
 import '../library/album_page.dart';
 import '../library/library_providers.dart';
+import '../library/library_search_page.dart';
 import '../library/song_row.dart' show FileArtImage;
 import '../needle/catalog_store.dart';
+import '../needle/needle_store.dart';
+import '../needle/queue_runner.dart';
+import '../needle/queue_store.dart';
 import '../player/play_guarded.dart';
 import '../player/player_providers.dart';
+import '../player/track_menu.dart' show MenuAction;
 import '../shell/dock.dart';
+import '../shell/morph_menu.dart' show showMorphMenu;
 
 /// Catalog: everything Needle has pulled, read from disk.
 ///
-/// The page used to render a SharedPreferences ledger, so wiping the
-/// app emptied it while the files stayed in shared Music. It now reads
-/// MediaStore under the Needle root and layers the ledger on top for
-/// provider, quality and pull time. Wipe the app and the catalog
-/// rebuilds itself; the ledger only adds detail where it survived.
+/// Art first. The newest album gets a full square hero, the rest ride
+/// a horizontal shelf, and loose tracks fall through to dated rows.
+/// The ledger only supplies what a file cannot tell us (provider,
+/// quality, pull time); the rows themselves come from MediaStore under
+/// the Needle root, so wiping the app rebuilds the catalog instead of
+/// emptying it.
 ///
-/// Structure: totals, search, a filter, a just-pulled rail, then
-/// crates that open in place to show their tracks. Every row plays,
-/// long-press gives actions, and hiding is reversible.
+/// Controls are glass, per house rule: the header buttons and the hero
+/// play lens float over content, and the context menu is the app's own
+/// morph menu. Nothing glass sits inside the content itself.
 class CatalogPage extends ConsumerStatefulWidget {
   const CatalogPage({super.key});
 
@@ -43,20 +53,36 @@ enum _Filter { all, albums, tracks }
 enum _Sort { newest, oldest, az, za }
 
 class _CatalogPageState extends ConsumerState<CatalogPage> {
-  final _search = TextEditingController();
   _Filter _filter = _Filter.all;
   _Sort _sort = _Sort.newest;
-  String _query = '';
 
-  /// Album key of the open crate. One at a time: two open crates on a
-  /// phone means neither is readable.
-  String? _expanded;
+  /// Catalog | Jobs swipe pager. The switch and the swipe both move it;
+  /// the header title inside each page follows the page itself.
+  final _pages = PageController();
+  int _pageIndex = 0;
+
+  void _goPage(int i) {
+    if (Motion.reduced(context)) {
+      _pages.jumpToPage(i);
+      return;
+    }
+    _pages.animateToPage(
+      i,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+  }
 
   @override
   void dispose() {
-    _search.dispose();
+    _pages.dispose();
     super.dispose();
   }
+
+  /// Bulk selection. Long-press a row and pick Select to enter; taps
+  /// then toggle instead of playing.
+  bool _selecting = false;
+  final Set<String> _selected = {};
 
   // ---------------------------------------------------------------
   // Actions
@@ -86,8 +112,6 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
         .showSnackBar(SnackBar(content: Text(text)));
   }
 
-  /// The library album for a crate, when one exists. Used by the
-  /// long-press sheet so "Open album" is never a dead option.
   Album? _albumFor(CatalogItem item) {
     final target = item.albumKey.trim().toLowerCase();
     if (target.isEmpty) return null;
@@ -97,82 +121,189 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
     return null;
   }
 
+  Future<void> _openAlbum(CatalogItem item) async {
+    final album = _albumFor(item);
+    if (album == null) {
+      _toast('That album is not in the library yet');
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => AlbumPage(album: album)),
+    );
+  }
+
   Future<void> _hide(CatalogItem item) async {
-    final messenger = ScaffoldMessenger.of(context);
     await ref.read(catalogHiddenProvider.notifier).hide(item.path);
-    // A disk row has no record to remove; hiding the path is enough.
     if (!item.fromDisk) {
       await ref.read(catalogProvider.notifier).removeIds({item.id});
     }
-    messenger.showSnackBar(
-      const SnackBar(content: Text('Hidden from catalog')),
-    );
+    _toast('Hidden from catalog');
   }
 
-  Future<void> _menu(CatalogItem item) async {
-    final scheme = Theme.of(context).colorScheme;
-    final album = item.isAlbum ? _albumFor(item) : null;
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: scheme.surfaceContainer,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 10),
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _sheetRow(ctx, scheme, CupertinoIcons.play_fill, 'Play', 'play'),
-            if (album != null)
-              _sheetRow(ctx, scheme, CupertinoIcons.square_stack_3d_up,
-                  'Open album', 'album'),
-            _sheetRow(ctx, scheme, CupertinoIcons.eye_slash,
-                'Hide from catalog', 'hide'),
-            const SizedBox(height: 10),
-          ],
+  Future<void> _hideSelected(List<CatalogItem> items) async {
+    final picked = [
+      for (final i in items)
+        if (_selected.contains(i.id)) i,
+    ];
+    if (picked.isEmpty) return;
+    for (final i in picked) {
+      await ref.read(catalogHiddenProvider.notifier).hide(i.path);
+      if (!i.fromDisk) {
+        await ref.read(catalogProvider.notifier).removeIds({i.id});
+      }
+    }
+    setState(() {
+      _selected.clear();
+      _selecting = false;
+    });
+    _toast('Hidden ${picked.length}');
+  }
+
+  /// Re-pull: enqueue the selected recordings through the normal queue,
+  /// which already replaces the earlier file for the same recording.
+  /// This is the honest "bulk download" here: everything in the catalog
+  /// is already on disk, so the useful action is pulling it again at
+  /// the current quality, not fetching something new.
+  Future<void> _repullSelected(List<CatalogItem> items) async {
+    final picked = [
+      for (final i in items)
+        if (_selected.contains(i.id)) i,
+    ];
+    if (picked.isEmpty) return;
+    final downloaders = [
+      for (final p in ref.read(installedExtensionsProvider))
+        if (p.enabled && p.roles.contains('download')) p,
+    ]..sort((a, b) => a.priority.compareTo(b.priority));
+    if (downloaders.isEmpty) {
+      _toast('No download provider enabled');
+      return;
+    }
+    final queue = ref.read(downloadQueueProvider.notifier);
+    for (final i in picked) {
+      queue.enqueue(
+        title: i.title,
+        artist: i.artist,
+        album: i.album,
+        art: i.art,
+        providers: downloaders,
+        releaseType: i.isAlbum ? '' : 'single',
+      );
+    }
+    runQueue(ProviderScope.containerOf(context, listen: false));
+    setState(() {
+      _selected.clear();
+      _selecting = false;
+    });
+    _toast('Queued ${picked.length}');
+  }
+
+  // ---------------------------------------------------------------
+  // Menus (the app's own glass morph menu)
+  // ---------------------------------------------------------------
+
+  Future<void> _openPageMenu(BuildContext buttonContext) async {
+    final value = await showMorphMenu(
+      context: buttonContext,
+      items: [
+        MenuAction(
+          icon: CupertinoIcons.arrow_down,
+          label: 'Newest first',
+          value: 'sort:newest',
+          selected: _sort == _Sort.newest,
         ),
-      ),
+        MenuAction(
+          icon: CupertinoIcons.arrow_up,
+          label: 'Oldest first',
+          value: 'sort:oldest',
+          selected: _sort == _Sort.oldest,
+        ),
+        MenuAction(
+          icon: CupertinoIcons.textformat_abc,
+          label: 'A to Z',
+          value: 'sort:az',
+          selected: _sort == _Sort.az,
+        ),
+        MenuAction(
+          icon: CupertinoIcons.textformat_abc_dottedunderline,
+          label: 'Z to A',
+          value: 'sort:za',
+          selected: _sort == _Sort.za,
+        ),
+        const MenuAction(
+          icon: CupertinoIcons.checkmark_circle,
+          label: 'Select',
+          value: 'select',
+        ),
+        const MenuAction(
+          icon: CupertinoIcons.arrow_clockwise,
+          label: 'Rescan',
+          value: 'rescan',
+        ),
+      ],
     );
-    if (!mounted || action == null) return;
-    switch (action) {
-      case 'play':
-        await _play([item], item);
-      case 'album':
-        if (album != null) {
-          await Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => AlbumPage(album: album)),
-          );
-        }
-      case 'hide':
-        await _hide(item);
+    if (!mounted || value == null) return;
+    switch (value) {
+      case 'sort:newest':
+        setState(() => _sort = _Sort.newest);
+      case 'sort:oldest':
+        setState(() => _sort = _Sort.oldest);
+      case 'sort:az':
+        setState(() => _sort = _Sort.az);
+      case 'sort:za':
+        setState(() => _sort = _Sort.za);
+      case 'select':
+        setState(() {
+          _selecting = true;
+          _selected.clear();
+        });
+      case 'rescan':
+        ref.invalidate(songsProvider);
     }
   }
 
-  Widget _sheetRow(
-    BuildContext ctx,
-    ColorScheme scheme,
-    IconData icon,
-    String label,
-    String value,
-  ) {
-    return ListTile(
-      leading: Icon(icon, color: scheme.onSurface, size: 20),
-      title: Text(
-        label,
-        style: TextStyle(color: scheme.onSurface, fontSize: 15),
-      ),
-      onTap: () => Navigator.pop(ctx, value),
+  Future<void> _openItemMenu(CatalogItem item) async {
+    final value = await showMorphMenu(
+      context: context,
+      items: [
+        const MenuAction(
+          icon: CupertinoIcons.play_fill,
+          label: 'Play',
+          value: 'play',
+        ),
+        if (item.isAlbum)
+          const MenuAction(
+            icon: CupertinoIcons.square_stack_3d_up,
+            label: 'Open album',
+            value: 'album',
+          ),
+        const MenuAction(
+          icon: CupertinoIcons.checkmark_circle,
+          label: 'Select',
+          value: 'select',
+        ),
+        const MenuAction(
+          icon: CupertinoIcons.eye_slash,
+          label: 'Hide from catalog',
+          value: 'hide',
+        ),
+      ],
     );
+    if (!mounted || value == null) return;
+    switch (value) {
+      case 'play':
+        await _play([item], item);
+      case 'album':
+        await _openAlbum(item);
+      case 'select':
+        setState(() {
+          _selecting = true;
+          _selected
+            ..clear()
+            ..add(item.id);
+        });
+      case 'hide':
+        await _hide(item);
+    }
   }
 
   // ---------------------------------------------------------------
@@ -180,10 +311,9 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
   // ---------------------------------------------------------------
 
   List<CatalogItem> _apply(List<CatalogItem> items) {
-    final q = _query.toLowerCase();
     final out = [
       for (final i in items)
-        if (_matches(i, q)) i,
+        if (_matches(i)) i,
     ];
     final cmp = switch (_sort) {
       _Sort.newest => (CatalogItem a, CatalogItem b) =>
@@ -199,16 +329,13 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
     return out;
   }
 
-  bool _matches(CatalogItem i, String q) {
+  bool _matches(CatalogItem i) {
     if (_filter == _Filter.albums && !i.isAlbum) return false;
     if (_filter == _Filter.tracks && i.isAlbum) return false;
-    if (q.isEmpty) return true;
-    return i.title.toLowerCase().contains(q) ||
-        i.artist.toLowerCase().contains(q) ||
-        i.album.toLowerCase().contains(q) ||
-        i.provider.toLowerCase().contains(q);
+    return true;
   }
 
+  /// Albums in shelf order, each with its tracks.
   List<({String album, List<CatalogItem> tracks})> _cratesOf(
       List<CatalogItem> items) {
     final byAlbum = <String, List<CatalogItem>>{};
@@ -236,30 +363,6 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
     return out;
   }
 
-  List<_Row> _rows(
-    CatalogView view,
-    List<({String album, List<CatalogItem> tracks})> crates,
-    List<CatalogItem> tracks,
-  ) {
-    final rows = <_Row>[];
-    if (crates.isNotEmpty) {
-      rows.add(_SectionRow('Albums', '${crates.length}'));
-      for (final c in crates) {
-        rows.add(_CrateRow(c.album, c.tracks));
-      }
-    }
-    if (tracks.isNotEmpty) {
-      rows.add(_SectionRow('Tracks', '${tracks.length}'));
-      for (final t in tracks) {
-        rows.add(_TrackRow(t));
-      }
-    }
-    if (view.hidden > 0) {
-      rows.add(_NoteRow('${view.hidden} hidden'));
-    }
-    return rows;
-  }
-
   // ---------------------------------------------------------------
   // Build
   // ---------------------------------------------------------------
@@ -277,16 +380,38 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
       for (final i in filtered)
         if (!i.isAlbum) i,
     ];
-    final rows = _rows(view, crates, tracks);
+
+    // Hero: the newest album, or the newest pull when there are no
+    // albums at all. The shelf then shows the rest, so the hero is
+    // never repeated below itself.
+    CatalogItem? featured;
+    if (_filter != _Filter.tracks) {
+      for (final i in filtered) {
+        if (i.isAlbum) {
+          featured = i;
+          break;
+        }
+      }
+      featured ??= filtered.isEmpty ? null : filtered.first;
+    }
+    final shelf = [
+      for (final c in crates)
+        if (featured == null || c.album != featured.albumKey) c,
+    ];
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: Stack(
         children: [
-          DockScrollReporter(
-            // Pull to rescan: the catalog reads MediaStore, so a file
-            // added outside the app (or a folder the scan missed)
-            // needs a way back in without a restart.
+          PageView(
+            controller: _pages,
+            // Build the neighbour ahead of the gesture: the Jobs page is
+            // the only heavy offscreen child, and building it mid-swipe
+            // was the hitch.
+            allowImplicitScrolling: true,
+            onPageChanged: (i) => setState(() => _pageIndex = i),
+            children: [
+              DockScrollReporter(
             child: RefreshIndicator(
               color: archPink,
               onRefresh: () async {
@@ -296,47 +421,55 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
                 } catch (_) {}
               },
               child: CustomScrollView(
-                // Always scrollable so pull-to-refresh works even when
-                // the catalog is short or empty.
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
-                const SliverToBoxAdapter(child: SizedBox(height: 64)),
-                SliverToBoxAdapter(child: _header(context)),
-                if (view.items.isEmpty)
-                  SliverToBoxAdapter(child: _emptyState(context, view))
-                else ...[
+                  const SliverToBoxAdapter(child: SizedBox(height: 64)),
+                  SliverToBoxAdapter(child: _header(context)),
                   SliverToBoxAdapter(
-                      child: _totals(context, view, sizes)),
-                  SliverToBoxAdapter(child: _searchField(context)),
-                  SliverToBoxAdapter(child: _filterBar(context)),
-                  if (_query.isEmpty)
-                    SliverToBoxAdapter(
-                        child: _rail(context, view, current)),
-                  if (rows.isEmpty)
-                    SliverToBoxAdapter(child: _noMatches(context))
-                  else
-                    SliverList.builder(
-                      itemCount: rows.length,
-                      itemBuilder: (context, i) {
-                        final r = rows[i];
-                        return switch (r) {
-                          _SectionRow(:final label, :final trailing) =>
-                            _sectionHeader(context, label, trailing),
-                          _CrateRow(:final album, :final tracks) =>
-                            _crate(context, album, tracks, current),
-                          _TrackRow(:final item) =>
-                            _trackCard(context, item, current),
-                          _NoteRow(:final text) => _note(context, text),
-                        };
-                      },
+                    child: CatalogJobsSwitch(
+                      index: _pageIndex,
+                      onTap: _goPage,
                     ),
-                ],
-                const SliverToBoxAdapter(child: SizedBox(height: 140)),
+                  ),
+                  if (view.items.isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: _summary(context, view, sizes),
+                    ),
+                  if (view.items.isEmpty)
+                    SliverToBoxAdapter(child: _emptyState(context, view))
+                  else ...[
+                    if (featured != null)
+                      SliverToBoxAdapter(
+                        child: _hero(context, featured, current),
+                      ),
+                    SliverToBoxAdapter(child: _filterBar(context)),
+                    if (shelf.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: _shelf(context, shelf, current),
+                      ),
+                    if (_filter != _Filter.albums && tracks.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: _filed(context, tracks, current),
+                      ),
+                    if (view.hidden > 0)
+                      SliverToBoxAdapter(child: _note(context, view)),
+                  ],
+                  const SliverToBoxAdapter(child: SizedBox(height: 170)),
                 ],
               ),
             ),
+              ),
+              CatalogJobsPage(index: _pageIndex, onTap: _goPage),
+            ],
           ),
           const NowPlayingDock(),
+          if (_selecting && _pageIndex == 0)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 118,
+              child: _selectionBar(context, filtered),
+            ),
         ],
       ),
     );
@@ -344,23 +477,25 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
 
   Widget _header(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final dark = isDarkGlass(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Row(
         children: [
           GestureDetector(
             onTap: () => Navigator.of(context).maybePop(),
-            child: Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(22),
-              ),
-              child: Icon(
-                CupertinoIcons.chevron_left,
-                color: scheme.onSurface,
-                size: 20,
+            child: LiquidGlassLens(
+              style: ArchGlass.circle(radius: 22, dark: dark),
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: Icon(
+                    CupertinoIcons.chevron_left,
+                    color: scheme.onSurface,
+                    size: 20,
+                  ),
+                ),
               ),
             ),
           ),
@@ -377,30 +512,44 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
               ),
             ),
           ),
-          PopupMenuButton<_Sort>(
-            initialValue: _sort,
-            onSelected: (v) => setState(() => _sort = v),
-            color: scheme.surfaceContainerHighest,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: _Sort.newest, child: Text('Newest first')),
-              PopupMenuItem(value: _Sort.oldest, child: Text('Oldest first')),
-              PopupMenuItem(value: _Sort.az, child: Text('A to Z')),
-              PopupMenuItem(value: _Sort.za, child: Text('Z to A')),
-            ],
-            child: Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(22),
+          GestureDetector(
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const LibrarySearchPage(needleOnly: true),
               ),
-              child: Icon(
-                CupertinoIcons.arrow_up_arrow_down,
-                color: scheme.onSurface,
-                size: 18,
+            ),
+            child: LiquidGlassLens(
+              style: ArchGlass.circle(radius: 22, dark: dark),
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: Icon(
+                    CupertinoIcons.search,
+                    color: scheme.onSurface,
+                    size: 19,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Builder(
+            builder: (btnContext) => GestureDetector(
+              onTap: () => _openPageMenu(btnContext),
+              child: LiquidGlassLens(
+                style: ArchGlass.trigger(dark: isDarkGlass(btnContext)),
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: Center(
+                    child: Icon(
+                      CupertinoIcons.ellipsis,
+                      color: Theme.of(btnContext).colorScheme.onSurface,
+                      size: 20,
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -409,7 +558,9 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
     );
   }
 
-  Widget _totals(
+  /// One muted line instead of a stats strip: the counts are useful,
+  /// but a row of four big numbers would fight the hero for the eye.
+  Widget _summary(
     BuildContext context,
     CatalogView view,
     Map<String, int> sizes,
@@ -425,105 +576,143 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
         unknown++;
       }
     }
-    // "≈" when some rows have no measurable size: a total that
-    // silently undercounts is worse than one that admits it.
     final disk = known == 0
-        ? '—'
-        : '${unknown > 0 ? '≈' : ''}${_fmtBytes(known)}';
-    final stats = <(String, String)>[
-      ('PULLS', '${view.pulls}'),
-      ('ALBUMS', '${view.albumCount}'),
-      ('TRACKS', '${view.trackCount}'),
-      ('ON DISK', disk),
-    ];
+        ? ''
+        : '  ·  ${unknown > 0 ? '≈' : ''}${_fmtBytes(known)}';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
-      child: Row(
-        children: [
-          for (var i = 0; i < stats.length; i++) ...[
-            if (i > 0)
-              Container(
-                width: 0.5,
-                height: 34,
-                color: scheme.onSurface.withValues(alpha: 0.10),
-              ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    stats[i].$2,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: scheme.onSurface,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.5,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    stats[i].$1,
-                    style: TextStyle(
-                      color: scheme.onSurfaceVariant,
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.1,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
+      padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
+      child: Text(
+        '${view.pulls} pulls  ·  ${view.albumCount} albums  ·  '
+        '${view.trackCount} tracks$disk',
+        style: TextStyle(
+          color: scheme.onSurfaceVariant,
+          fontSize: 12,
+        ),
       ),
     );
   }
 
-  Widget _searchField(BuildContext context) {
+  /// The hero: one album, full square, art doing the talking. Text sits
+  /// on a scrim so it reads over any cover, and the play lens floats
+  /// over the art rather than in a bar under it.
+  Widget _hero(BuildContext context, CatalogItem item, Song? current) {
     final scheme = Theme.of(context).colorScheme;
+    final dark = isDarkGlass(context);
+    final queue = item.isAlbum
+        ? [
+            for (final i in ref.read(catalogViewProvider).items)
+              if (i.isAlbum && i.albumKey == item.albumKey) i,
+          ]
+        : [item];
+    final playing = current != null &&
+        item.song != null &&
+        current.id == item.song!.id;
+    final eyebrow = item.isAlbum ? 'LATEST ALBUM' : 'LATEST PULL';
+    final meta = [
+      if (item.artist.trim().isNotEmpty) item.artist.trim(),
+      if (item.isAlbum) '${queue.length} tracks',
+      if (item.badge.isNotEmpty) item.badge,
+    ].join('  ·  ');
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
-      // Pinned height + clipped container: an unclipped field paints
-      // outside the rounded pill once the hint or a suffix appears.
-      child: SizedBox(
-        height: 44,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(22),
-          child: TextField(
-            controller: _search,
-            onChanged: (v) => setState(() => _query = v.trim()),
-            textInputAction: TextInputAction.search,
-            style: TextStyle(color: scheme.onSurface, fontSize: 15),
-            decoration: InputDecoration(
-              hintText: 'Search pulls',
-              hintStyle: TextStyle(
-                color: scheme.onSurfaceVariant,
-                fontSize: 15,
-              ),
-              prefixIcon: Icon(
-                CupertinoIcons.search,
-                color: scheme.onSurfaceVariant,
-                size: 19,
-              ),
-              suffixIcon: _query.isEmpty
-                  ? null
-                  : GestureDetector(
-                      onTap: () {
-                        _search.clear();
-                        setState(() => _query = '');
-                      },
-                      child: Icon(
-                        CupertinoIcons.xmark_circle_fill,
-                        color: scheme.onSurfaceVariant,
-                        size: 17,
+      child: GestureDetector(
+        onTap: () => _selecting
+            ? _toggle(item)
+            : (item.isAlbum ? _openAlbum(item) : _play(queue, item)),
+        onLongPress: () => _openItemMenu(item),
+        child: AspectRatio(
+          aspectRatio: 1,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _art(context, item, double.infinity, 0),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: [0.45, 1.0],
+                      colors: [Color(0x00000000), Color(0xCC000000)],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 18,
+                  right: 18,
+                  bottom: 18,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        eyebrow,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.6,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        item.isAlbum ? item.albumKey : item.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: 'ArchSerif',
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.5,
+                          height: 1.1,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        meta,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  right: 14,
+                  top: 14,
+                  child: GestureDetector(
+                    onTap: () => _play(queue, item),
+                    child: LiquidGlassLens(
+                      style: ArchGlass.circle(radius: 26, dark: dark),
+                      child: SizedBox(
+                        width: 52,
+                        height: 52,
+                        child: Center(
+                          child: Icon(
+                            playing
+                                ? CupertinoIcons.pause_fill
+                                : CupertinoIcons.play_fill,
+                            color: playing ? archPink : scheme.onSurface,
+                            size: 20,
+                          ),
+                        ),
                       ),
                     ),
-              filled: true,
-              fillColor: scheme.surfaceContainerHighest,
-              border: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                ),
+                if (_selecting && _selected.contains(item.id))
+                  Positioned(
+                    right: 14,
+                    bottom: 14,
+                    child: _check(context),
+                  ),
+              ],
             ),
           ),
         ),
@@ -534,7 +723,7 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
   Widget _filterBar(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
       child: Container(
         height: 36,
         padding: const EdgeInsets.all(3),
@@ -585,82 +774,110 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
     );
   }
 
-  Widget _rail(BuildContext context, CatalogView view, Song? current) {
+  /// Horizontal shelf: covers only, title under each. This is the
+  /// "and then the other ones" half of the art-first read.
+  Widget _shelf(
+    BuildContext context,
+    List<({String album, List<CatalogItem> tracks})> crates,
+    Song? current,
+  ) {
     final scheme = Theme.of(context).colorScheme;
-    final recent = view.items.take(8).toList();
-    if (recent.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 22, 20, 10),
-          child: Text(
-            'JUST PULLED',
-            style: TextStyle(
-              color: scheme.onSurfaceVariant,
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.2,
-            ),
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Expanded(
+                child: Text(
+                  'Albums',
+                  style: TextStyle(
+                    fontFamily: 'ArchSerif',
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.4,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+              Text(
+                '${crates.length}',
+                style: TextStyle(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: 12,
+                ),
+              ),
+            ],
           ),
         ),
         SizedBox(
-          height: 118,
+          height: 196,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 20),
-            itemCount: recent.length,
+            itemCount: crates.length,
             separatorBuilder: (_, _) => const SizedBox(width: 12),
-            itemBuilder: (_, i) => _railTile(context, recent[i], current),
+            itemBuilder: (_, i) =>
+                _shelfTile(context, crates[i], current),
           ),
         ),
       ],
     );
   }
 
-  Widget _railTile(BuildContext context, CatalogItem item, Song? current) {
+  Widget _shelfTile(
+    BuildContext context,
+    ({String album, List<CatalogItem> tracks}) crate,
+    Song? current,
+  ) {
     final scheme = Theme.of(context).colorScheme;
+    final first = crate.tracks.first;
     final playing = current != null &&
-        item.song != null &&
-        current.id == item.song!.id;
+        first.song != null &&
+        current.id == first.song!.id;
+    final selected = _selected.contains(first.id);
     return GestureDetector(
-      onTap: () => _play([item], item),
-      onLongPress: () => _menu(item),
+      onTap: () => _selecting
+          ? _toggle(first)
+          : _openAlbum(first),
+      onLongPress: () => _openItemMenu(first),
       child: SizedBox(
-        width: 96,
+        width: 148,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Stack(
               children: [
-                _art(context, item, 96, 14),
-                Positioned(
-                  left: 6,
-                  bottom: 6,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      _ago(item.landedMs),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
-                if (playing)
+                _art(context, first, 148, 16),
+                if (_selecting)
                   Positioned(
-                    right: 6,
-                    top: 6,
+                    right: 8,
+                    top: 8,
+                    child: selected
+                        ? _check(context)
+                        : Container(
+                            width: 22,
+                            height: 22,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Colors.black.withValues(alpha: 0.35),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.8),
+                                width: 1.5,
+                              ),
+                            ),
+                          ),
+                  ),
+                if (playing && !_selecting)
+                  Positioned(
+                    right: 8,
+                    top: 8,
                     child: Container(
-                      width: 18,
-                      height: 18,
+                      width: 22,
+                      height: 22,
                       decoration: const BoxDecoration(
                         color: archPink,
                         shape: BoxShape.circle,
@@ -668,21 +885,30 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
                       child: const Icon(
                         CupertinoIcons.play_fill,
                         color: Colors.white,
-                        size: 9,
+                        size: 10,
                       ),
                     ),
                   ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(
-              item.title,
+              crate.album,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: playing ? archPink : scheme.onSurface,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              '${crate.tracks.length} '
+              '${crate.tracks.length == 1 ? 'track' : 'tracks'}',
+              style: TextStyle(
+                color: scheme.onSurfaceVariant,
+                fontSize: 11,
               ),
             ),
           ],
@@ -691,86 +917,93 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
     );
   }
 
-  Widget _sectionHeader(
-      BuildContext context, String label, String? trailing) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 22, 20, 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontFamily: 'ArchSerif',
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.4,
-                color: scheme.onSurface,
-              ),
-            ),
-          ),
-          if (trailing != null)
-            Text(
-              trailing,
-              style: TextStyle(
-                color: scheme.onSurfaceVariant,
-                fontSize: 12,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _crate(
+  /// Loose tracks: the dated ledger half. Albums live on the shelf, so
+  /// this stays short and scannable.
+  Widget _filed(
     BuildContext context,
-    String album,
     List<CatalogItem> tracks,
     Song? current,
   ) {
-    final expanded = _expanded == album;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-      child: _CrateCard(
-        album: album,
-        tracks: tracks,
-        expanded: expanded,
-        current: current,
-        onToggle: () =>
-            setState(() => _expanded = expanded ? null : album),
-        onPlayAll: () => _play(tracks, tracks.first),
-        onPlay: (item) => _play(tracks, item),
-        onLongPress: _menu,
-        art: (item, size, radius) => _art(context, item, size, radius),
-      ),
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Expanded(
+                child: Text(
+                  'Tracks',
+                  style: TextStyle(
+                    fontFamily: 'ArchSerif',
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.4,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+              Text(
+                '${tracks.length}',
+                style: TextStyle(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+        for (final t in tracks) _trackRow(context, t, current),
+      ],
     );
   }
 
-  Widget _trackCard(
+  Widget _trackRow(
       BuildContext context, CatalogItem item, Song? current) {
     final scheme = Theme.of(context).colorScheme;
     final playing = current != null &&
         item.song != null &&
         current.id == item.song!.id;
+    final selected = _selected.contains(item.id);
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-      // Material carries the surface so the ink splash paints ON the
-      // card. A coloured Container under an InkWell hides it.
       child: Material(
         color: scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(18),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => _play([item], item),
-          onLongPress: () => _menu(item),
+          onTap: () => _selecting ? _toggle(item) : _play([item], item),
+          onLongPress: () => _openItemMenu(item),
           child: Padding(
             padding: const EdgeInsets.all(10),
             child: Row(
               children: [
-                _art(context, item, 52, 12),
+                Stack(
+                  children: [
+                    _art(context, item, 52, 12),
+                    if (_selecting)
+                      Positioned.fill(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            color: selected
+                                ? archPink.withValues(alpha: 0.35)
+                                : Colors.black.withValues(alpha: 0.25),
+                          ),
+                          child: selected
+                              ? const Icon(
+                                  CupertinoIcons.checkmark,
+                                  color: Colors.white,
+                                  size: 20,
+                                )
+                              : null,
+                        ),
+                      ),
+                  ],
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -811,6 +1044,125 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
     );
   }
 
+  Widget _selectionBar(BuildContext context, List<CatalogItem> items) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = isDarkGlass(context);
+    final count = _selected.length;
+    return LiquidGlassLens(
+      style: ArchGlass.capsule(radius: 30, dark: dark),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                count == 0 ? 'Select items' : '$count selected',
+                style: TextStyle(
+                  color: scheme.onSurface,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            _barAction(
+              context,
+              CupertinoIcons.eye_slash,
+              'Hide',
+              count == 0 ? null : () => _hideSelected(items),
+            ),
+            const SizedBox(width: 4),
+            _barAction(
+              context,
+              CupertinoIcons.arrow_down_circle,
+              'Re-pull',
+              count == 0 ? null : () => _repullSelected(items),
+            ),
+            const SizedBox(width: 4),
+            GestureDetector(
+              onTap: () => setState(() {
+                _selecting = false;
+                _selected.clear();
+              }),
+              child: SizedBox(
+                width: 36,
+                height: 36,
+                child: Center(
+                  child: Icon(
+                    CupertinoIcons.xmark,
+                    color: scheme.onSurfaceVariant,
+                    size: 16,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _barAction(
+    BuildContext context,
+    IconData icon,
+    String label,
+    VoidCallback? onTap,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final on = onTap != null;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: scheme.surface.withValues(alpha: on ? 0.55 : 0.2),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 14,
+              color: on ? scheme.onSurface : scheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                color: on ? scheme.onSurface : scheme.onSurfaceVariant,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _toggle(CatalogItem item) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (!_selected.remove(item.id)) _selected.add(item.id);
+    });
+  }
+
+  Widget _check(BuildContext context) {
+    return Container(
+      width: 22,
+      height: 22,
+      decoration: const BoxDecoration(
+        color: archPink,
+        shape: BoxShape.circle,
+      ),
+      child: const Icon(
+        CupertinoIcons.checkmark,
+        color: Colors.white,
+        size: 12,
+      ),
+    );
+  }
+
   Widget _badge(BuildContext context, String text) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
@@ -831,8 +1183,6 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
     );
   }
 
-  /// Artist, then provider and date when known. Disk rows say
-  /// "Pulled earlier" instead of inventing a provider.
   String _subtitle(CatalogItem item) {
     final parts = <String>[
       if (item.artist.trim().isNotEmpty) item.artist.trim(),
@@ -852,6 +1202,10 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
         albumId: song.albumId,
         size: size,
         radius: radius,
+        fill: size == double.infinity,
+        // Fresh pulls land without embedded art often enough; the
+        // ledger's cover keeps the catalog from going grey.
+        remoteUrl: item.art,
       );
     }
     if (item.art.isNotEmpty) {
@@ -862,8 +1216,8 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
           width: size,
           height: size,
           fit: BoxFit.cover,
-          memCacheWidth: (size * 2).round(),
-          memCacheHeight: (size * 2).round(),
+          memCacheWidth: (size.isFinite ? size * 2 : 600).round(),
+          memCacheHeight: (size.isFinite ? size * 2 : 600).round(),
           errorWidget: (ctx, _, _) => _artFallback(ctx, size, radius),
         ),
       );
@@ -873,25 +1227,22 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
 
   Widget _artFallback(BuildContext context, double size, double radius) {
     final scheme = Theme.of(context).colorScheme;
+    final box = size.isFinite
+        ? SizedBox(width: size, height: size)
+        : const SizedBox.expand();
     return Container(
-      width: size,
-      height: size,
       decoration: BoxDecoration(
-        color: scheme.surface,
+        color: scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(radius),
       ),
-      child: Icon(
-        CupertinoIcons.music_note,
-        color: scheme.onSurfaceVariant,
-        size: size * 0.34,
-      ),
+      child: box,
     );
   }
 
-  Widget _note(BuildContext context, String text) {
+  Widget _note(BuildContext context, CatalogView view) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
       child: GestureDetector(
         onTap: () async {
           await ref.read(catalogHiddenProvider.notifier).restoreAll();
@@ -903,7 +1254,7 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
                 color: scheme.onSurfaceVariant, size: 15),
             const SizedBox(width: 8),
             Text(
-              '$text  ·  Restore',
+              '${view.hidden} hidden  ·  Restore',
               style: TextStyle(
                 color: scheme.onSurfaceVariant,
                 fontSize: 12.5,
@@ -911,21 +1262,6 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _noMatches(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 28, 20, 0),
-      child: Text(
-        'Nothing matches "$_query".',
-        style: TextStyle(
-          color: scheme.onSurfaceVariant,
-          fontSize: 14,
-          height: 1.5,
         ),
       ),
     );
@@ -1040,240 +1376,6 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
 }
 
 // -----------------------------------------------------------------
-// Rows
-// -----------------------------------------------------------------
-
-sealed class _Row {
-  const _Row();
-}
-
-class _SectionRow extends _Row {
-  final String label;
-  final String? trailing;
-  const _SectionRow(this.label, [this.trailing]);
-}
-
-class _CrateRow extends _Row {
-  final String album;
-  final List<CatalogItem> tracks;
-  const _CrateRow(this.album, this.tracks);
-}
-
-class _TrackRow extends _Row {
-  final CatalogItem item;
-  const _TrackRow(this.item);
-}
-
-class _NoteRow extends _Row {
-  final String text;
-  const _NoteRow(this.text);
-}
-
-/// A crate: an album that opens in place to show its tracks. The
-/// header stays put while the body grows, so the tap always answers
-/// where the finger is.
-class _CrateCard extends StatelessWidget {
-  final String album;
-  final List<CatalogItem> tracks;
-  final bool expanded;
-  final Song? current;
-  final VoidCallback onToggle;
-  final VoidCallback onPlayAll;
-  final void Function(CatalogItem) onPlay;
-  final void Function(CatalogItem) onLongPress;
-  final Widget Function(CatalogItem, double, double) art;
-
-  const _CrateCard({
-    required this.album,
-    required this.tracks,
-    required this.expanded,
-    required this.current,
-    required this.onToggle,
-    required this.onPlayAll,
-    required this.onPlay,
-    required this.onLongPress,
-    required this.art,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final first = tracks.first;
-    final badge = first.badge;
-    final when = first.landedMs > 0 ? _date(first.landedMs) : '';
-    final meta = [
-      '${tracks.length} ${tracks.length == 1 ? 'track' : 'tracks'}',
-      if (badge.isNotEmpty) badge,
-      if (when.isNotEmpty) when,
-    ].join('  ·  ');
-
-    return Material(
-      color: scheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(18),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          InkWell(
-            onTap: onToggle,
-            onLongPress: () => onLongPress(first),
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Row(
-                children: [
-                  art(first, 64, 12),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          album,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: scheme.onSurface,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          meta,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: scheme.onSurfaceVariant,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  GestureDetector(
-                    onTap: onPlayAll,
-                    child: Container(
-                      width: 32,
-                      height: 32,
-                      decoration: const BoxDecoration(
-                        color: archPink,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        CupertinoIcons.play_fill,
-                        color: Colors.white,
-                        size: 13,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  AnimatedRotation(
-                    turns: expanded ? 0.25 : 0,
-                    duration: Motion.reduced(context)
-                        ? Duration.zero
-                        : Motion.feedback,
-                    curve: Motion.settle,
-                    child: Icon(
-                      CupertinoIcons.chevron_right,
-                      color: scheme.onSurfaceVariant,
-                      size: 16,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          AnimatedSize(
-            duration:
-                Motion.reduced(context) ? Duration.zero : Motion.stateChange,
-            curve: Motion.arrival,
-            alignment: Alignment.topCenter,
-            child: expanded
-                ? Column(
-                    children: [
-                      Container(
-                        height: 0.5,
-                        margin: const EdgeInsets.symmetric(horizontal: 12),
-                        color: scheme.onSurface.withValues(alpha: 0.08),
-                      ),
-                      for (final t in tracks)
-                        _CrateTrack(
-                          item: t,
-                          playing: current != null &&
-                              t.song != null &&
-                              current!.id == t.song!.id,
-                          onTap: () => onPlay(t),
-                          onLongPress: () => onLongPress(t),
-                        ),
-                      const SizedBox(height: 6),
-                    ],
-                  )
-                : const SizedBox(width: double.infinity),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CrateTrack extends StatelessWidget {
-  final CatalogItem item;
-  final bool playing;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-
-  const _CrateTrack({
-    required this.item,
-    required this.playing,
-    required this.onTap,
-    required this.onLongPress,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
-        child: Row(
-          children: [
-            Icon(
-              playing ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill,
-              color: playing ? archPink : scheme.onSurfaceVariant,
-              size: 12,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                item.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: playing ? archPink : scheme.onSurface,
-                  fontSize: 13.5,
-                  fontWeight: playing ? FontWeight.w700 : FontWeight.w600,
-                ),
-              ),
-            ),
-            if (item.badge.isNotEmpty)
-              Text(
-                item.badge,
-                style: TextStyle(
-                  color: scheme.onSurfaceVariant,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.4,
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// -----------------------------------------------------------------
 // Formatting
 // -----------------------------------------------------------------
 
@@ -1286,18 +1388,6 @@ String _date(int ms) {
   if (ms <= 0) return '';
   final d = DateTime.fromMillisecondsSinceEpoch(ms);
   return '${_months[d.month - 1]} ${d.day.toString().padLeft(2, '0')}';
-}
-
-String _ago(int ms) {
-  if (ms <= 0) return '';
-  final d = DateTime.now().difference(
-    DateTime.fromMillisecondsSinceEpoch(ms),
-  );
-  if (d.inMinutes < 1) return 'now';
-  if (d.inMinutes < 60) return '${d.inMinutes}m';
-  if (d.inHours < 24) return '${d.inHours}h';
-  if (d.inDays < 7) return '${d.inDays}d';
-  return '${d.inDays ~/ 7}w';
 }
 
 String _fmtBytes(int b) {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -173,8 +174,18 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
   static const _persistCap = 100;
   DateTime _lastSave = DateTime.fromMillisecondsSinceEpoch(0);
 
+  // Progress coalescing: pulls tick far faster than any UI needs, and
+  // every tick rebuilds every watcher (the Jobs tree included). State,
+  // phase and error changes publish immediately; progress alone is
+  // sampled at 5Hz.
+  static const _progressEvery = Duration(milliseconds: 200);
+  List<QueueJob>? _progressPending;
+  Timer? _progressTimer;
+  DateTime _lastEmit = DateTime.fromMillisecondsSinceEpoch(0);
+
   @override
   List<QueueJob> build() {
+    ref.onDispose(() => _progressTimer?.cancel());
     _restore();
     return const [];
   }
@@ -247,6 +258,24 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
         return 0;
       });
     }
+    // In-flight duplicate guard: a double-tap, or two screens queuing
+    // the same recording, must not pull it twice. Done and failed rows
+    // never block (retry is explicit), and owning the file is the
+    // caller's check — this only stops two live pulls of one song.
+    final key = '${title.trim().toLowerCase()}\u0000'
+        '${artist.trim().toLowerCase()}';
+    for (final j in state) {
+      final live = j.state == QueueState.queued ||
+          j.state == QueueState.active ||
+          j.state == QueueState.paused;
+      if (!live) continue;
+      final other = '${j.title.trim().toLowerCase()}\u0000'
+          '${j.artist.trim().toLowerCase()}';
+      if (other == key) {
+        ArchLog.i('queue', 'deduped $title (live as ${j.id})');
+        return j.id;
+      }
+    }
     final id = 'q${DateTime.now().millisecondsSinceEpoch}-${_seq++}';
     // First-class batches: every job carries an id. Callers that
     // queue an album pass one for the whole batch; a single pull
@@ -286,7 +315,7 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
     for (final j in this.state) {
       if (j.id == id) before = j;
     }
-    this.state = [
+    final next = [
       for (final j in this.state)
         if (j.id == id)
           j.copyWith(
@@ -299,10 +328,45 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
         else
           j,
     ];
-    if (before != null) {
-      for (final j in this.state) {
-        if (j.id == id) _saveTick(before, j);
+    if (before == null) {
+      this.state = next;
+      return;
+    }
+    QueueJob? after;
+    for (final j in next) {
+      if (j.id == id) after = j;
+    }
+    final structural = after == null ||
+        before.state != after.state ||
+        before.phase != after.phase ||
+        before.attempt != after.attempt ||
+        (before.error ?? '') != (after.error ?? '');
+    if (structural) {
+      _progressTimer?.cancel();
+      _progressTimer = null;
+      _progressPending = null;
+      _lastEmit = DateTime.now();
+      this.state = next;
+    } else {
+      final now = DateTime.now();
+      if (now.difference(_lastEmit) >= _progressEvery) {
+        _lastEmit = now;
+        this.state = next;
+      } else {
+        _progressPending = next;
+        _progressTimer ??= Timer(_progressEvery, () {
+          _progressTimer = null;
+          final pending = _progressPending;
+          _progressPending = null;
+          if (pending != null) {
+            _lastEmit = DateTime.now();
+            this.state = pending;
+          }
+        });
       }
+    }
+    for (final j in this.state) {
+      if (j.id == id) _saveTick(before, j);
     }
   }
 

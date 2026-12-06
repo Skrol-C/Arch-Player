@@ -90,6 +90,11 @@ class FileArtImage extends StatefulWidget {
   final bool fill;
   final bool detail;
 
+  /// Known remote cover (catalog ledger), painted when the file has no
+  /// embedded art and MediaStore has no album cover — the fresh-pull
+  /// case, where a downloaded file arrived without artwork.
+  final String remoteUrl;
+
   const FileArtImage({
     super.key,
     required this.path,
@@ -98,6 +103,7 @@ class FileArtImage extends StatefulWidget {
     this.radius = 12,
     this.fill = false,
     this.detail = false,
+    this.remoteUrl = '',
   });
 
   @override
@@ -123,8 +129,9 @@ class _FileArtImageState extends State<FileArtImage> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  /// Final fallback: the remote cover when the ledger knows one,
+  /// else MediaStore album art, else the empty tile.
+  Widget _fallback(BuildContext context) {
     final fb = AlbumArt(
       albumId: widget.albumId,
       size: widget.size,
@@ -132,6 +139,23 @@ class _FileArtImageState extends State<FileArtImage> {
       fill: widget.fill,
       detail: widget.detail,
     );
+    if (widget.remoteUrl.isEmpty) return fb;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(widget.radius),
+      child: CachedNetworkImage(
+        imageUrl: widget.remoteUrl,
+        width: widget.size.isFinite ? widget.size : null,
+        height: widget.size.isFinite ? widget.size : null,
+        fit: BoxFit.cover,
+        memCacheWidth: (widget.size.isFinite ? widget.size * 2 : 600).round(),
+        errorWidget: (ctx, _, _) => fb,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fb = _fallback(context);
     if (_future == null) return fb;
     return FutureBuilder<String?>(
       future: _future,

@@ -45,7 +45,11 @@ Timer? _destPulseTimer;
 /// Twelve 60ms ticks, 1 -> 0. A re-fired switch restarts the ramp.
 void _fireDestPulse(WidgetRef ref) {
   _destPulseTimer?.cancel();
-  ref.read(destPulseProvider.notifier).state = 1.0;
+  // The timer outlives the widget that fired it (hot reload, route
+  // changes). Hold the provider's notifier, never the WidgetRef: a
+  // disposed ref read here crashed with _assertNotDisposed.
+  final notifier = ref.read(destPulseProvider.notifier);
+  notifier.state = 1.0;
   var step = 0;
   _destPulseTimer =
       Timer.periodic(const Duration(milliseconds: 60), (timer) {
@@ -53,9 +57,9 @@ void _fireDestPulse(WidgetRef ref) {
     final v = 1.0 - step / 12;
     if (v <= 0) {
       timer.cancel();
-      ref.read(destPulseProvider.notifier).state = 0.0;
+      notifier.state = 0.0;
     } else {
-      ref.read(destPulseProvider.notifier).state = v;
+      notifier.state = v;
     }
   });
 }
