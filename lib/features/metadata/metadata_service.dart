@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -11,6 +12,23 @@ import '../../core/secrets.local.dart' as secrets;
 import '../automix/automix_pcm.dart';
 import '../library/data/tag_fields.dart';
 import '../lyrics/word_lyrics.dart';
+
+/// Bulk embedded-tag read for [MetadataService.warmTags]. Top-level so
+/// the isolate closure captures only the path list, never the service.
+Map<String, (double?, String)> _readTagsBulk(List<String> paths) {
+  final out = <String, (double?, String)>{};
+  for (final p in paths) {
+    try {
+      final tags = readTagFields(p);
+      final raw = double.tryParse((tags[kBpm] ?? '').trim());
+      final bpm = (raw != null && raw > 0 && raw <= 300) ? raw : null;
+      out[p] = (bpm, (tags[kKey] ?? '').trim());
+    } catch (_) {
+      out[p] = (null, '');
+    }
+  }
+  return out;
+}
 
 /// Enriches a local artist name: MusicBrainz (identity + discography),
 /// Deezer (portrait + top tracks), Last.fm (bio). Three independent lanes -
@@ -2634,6 +2652,38 @@ class MetadataService {
     return out;
   }
 
+  /// Embedded BPM/key per path, warmed off the main isolate. The mix
+  /// tick calls [musicalInfoCached] for every song on every refill;
+  /// reading tags there synchronously froze the UI for ~700ms on a
+  /// 25+ song playlist (the AutoMix enable hang).
+  final Map<String, ({double? bpm, String key})> _tagMemo = {};
+  final Set<String> _tagWarmPending = {};
+
+  /// Read embedded tags for [paths] in an isolate and memoize them.
+  /// Deduped against the memo and any in-flight warm; never throws.
+  Future<void> warmTags(Iterable<String> paths) async {
+    final todo = [
+      for (final p in paths)
+        if (p.isNotEmpty &&
+            !_tagMemo.containsKey(p) &&
+            !_tagWarmPending.contains(p))
+          p,
+    ];
+    if (todo.isEmpty) return;
+    _tagWarmPending.addAll(todo);
+    try {
+      final out = await Isolate.run(() => _readTagsBulk(todo));
+      for (final e in out.entries) {
+        _tagMemo[e.key] = (bpm: e.value.$1, key: e.value.$2);
+      }
+      ArchLog.i('metadata', 'tags warmed ${out.length}');
+    } catch (e) {
+      ArchLog.w('metadata', 'tag warm failed: $e');
+    } finally {
+      _tagWarmPending.removeAll(todo);
+    }
+  }
+
   /// Cache-only musical lookup: embedded tags plus the disk cache,  /// never network and never DSP. This is the automix planning path —
   /// it must answer in microseconds, so anything unresolved returns
   /// null and the crossfade falls back to its neutral length.
@@ -2647,12 +2697,15 @@ class MetadataService {
     double? bpm;
     var key = '';
     if (path.isNotEmpty) {
-      try {
-        final tags = readTagFields(path);
-        final raw = double.tryParse((tags[kBpm] ?? '').trim());
-        if (raw != null && raw > 0 && raw <= 300) bpm = raw;
-        key = (tags[kKey] ?? '').trim();
-      } catch (_) {}
+      final memo = _tagMemo[path];
+      if (memo != null) {
+        bpm = memo.bpm;
+        key = memo.key.trim();
+      } else {
+        // Never block a tick on file I/O: warm it off-main and answer
+        // "unknown" this round. The next refill sees the memo.
+        unawaited(warmTags([path]));
+      }
     }
     final cached =
         _musicalDisk['${artist.toLowerCase()}\u0000${title.toLowerCase()}'];

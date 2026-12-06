@@ -195,6 +195,10 @@ class ArchAudioHandler extends BaseAudioHandler {
   Timer? _mixTick;
   int _mixIndex = 0;
   bool _mixFiring = false;
+  /// A manual skip is between its fade and its engine re-entry. The
+  /// tick must not fire a mix into that gap: it would advance
+  /// _mixIndex under the skip's feet and land the wrong song.
+  bool _skipping = false;
   StreamSubscription<PlaybackEvent>? _mixEvents;
 
   /// Bumped on every engine enter/teardown. A start that finishes after
@@ -618,6 +622,17 @@ class ArchAudioHandler extends BaseAudioHandler {
     final i = _harmonicBatch.first;
     if (i < 0 || i >= _songs.length) return null;
     return i;
+  }
+
+  /// Entering [index] advances a pinned walk: the head is consumed and
+  /// the rest of the order survives, so a manual skip follows the same
+  /// harmonic path auto-advance would. Any other anchor rebuilds.
+  void _advanceHarmonicTo(int index) {
+    if (_harmonicBatch.isNotEmpty && _harmonicBatch.first == index) {
+      _harmonicBatch.removeAt(0);
+    } else {
+      _harmonicBatch.clear();
+    }
   }
 
   void _harmonicConsume(int index) {
@@ -1367,9 +1382,10 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
     final engine = AutomixEngine();
     _engine = engine;
     _mixIndex = index;
-    // New transport anchor: drop the old batch, remember the track
-    // (anti-repeat), refill + prefetch below.
-    _harmonicBatch.clear();
+    // Pin the walk: entering the batch head advances the harmonic
+    // order instead of rebuilding it, so a manual skip follows the
+    // same path auto-advance would. Any other anchor starts fresh.
+    _advanceHarmonicTo(index);
     if (index >= 0 && index < _songs.length) {
       _harmonicRecentIds.add(_songs[index].id);
       while (_harmonicRecentIds.length > _recentWindow) {
@@ -1387,6 +1403,9 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
     try {
       await _meta?.warmMusical();
     } catch (_) {}
+    // Tag reads for the harmonic walk happen off-main, in one isolate
+    // warm, so the mix tick never does file I/O (the enable freeze).
+    unawaited(_meta?.warmTags([for (final s in _songs) s.path]));
     final ok = await engine.start(song.uri, at: at);
     if (gen != _mixGen) {
       // Superseded while loading: drop it, never arm a zombie.
@@ -1422,11 +1441,10 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
     );
     _publishEngineState();
     ArchLog.i('automix', 'armed idx=$index at=${at.inSeconds}s');
-    // Fresh transport, fresh harmonic batch from the new position.
-    // Always republish: a tap can land on an unanalyzed track whose
-    // batch refills empty, and without this the Up Next list keeps
-    // showing the pre-tap order while the new song plays.
-    _harmonicBatch.clear();
+    // Republish even when the batch refilled empty (a tap can land on
+    // an unanalyzed track): otherwise Up Next keeps showing the
+    // pre-tap order while the new song plays. The batch itself was
+    // already advanced/pinned above, never rebuilt here.
     _ensureHarmonicBatch();
     _republishOrder();
     // Pre-analysis runs ahead of the needle from here: the next two
@@ -1489,6 +1507,7 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
     if (engine == null) return _mixWhy('no engine');
     if (!_automixOn) return _mixWhy('automix off');
     if (_mixFiring) return _mixWhy('already firing');
+    if (_skipping) return _mixWhy('skipping');
     if (engine.isCrossfading) return _mixWhy('crossfading');
     if (engine.liveBlending) return _mixWhy('blending');
     // A track that already ran out still needs the next one: treat
@@ -2025,45 +2044,54 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
     // Automix: skipping restarts the engine at the neighbour. The
     // engine's own index is the truth here, not the parked playlist.
     if (_engine != null) {
-      // Refill first: a tap right after another tap can land while
-      // the batch is still cleared, and a silent no-op reads broken.
-      _ensureHarmonicBatch();
-      // History first, queue slots second: prev returns what was just
-      // heard (not the queue slot behind the harmonic jump), and next
-      // after a prev restores the redo branch instead of re-picking.
-      final curId = (_mixIndex >= 0 && _mixIndex < _songs.length)
-          ? _songs[_mixIndex].id
-          : null;
-      int? target;
-      var viaHistory = false;
-      if (curId != null) {
-        target = dir < 0
-            ? _historyStepBack(curId)
-            : _historyStepForward(curId);
-        viaHistory = target != null;
-      }
-      target ??= _mixNeighborIndex(dir > 0 ? 1 : -1);
-      if (target == null) return;
-      if (!viaHistory && curId != null) {
-        final tid = (target >= 0 && target < _songs.length)
-            ? _songs[target].id
-            : null;
-        if (tid != null) _historyAdvance(curId, tid);
-      }
-      ArchLog.i('automix', 'skip fade-out, then jump');
-      // Bounded like the tap path: a stuck gain write degrades to a
-      // cut instead of wedging the skip.
+      // The tick must not fire a mix between the fade and the
+      // re-entry: it would advance _mixIndex under this skip's feet.
+      _skipping = true;
       try {
-        await _rampTo(0.0, _tapFadeOut).timeout(const Duration(seconds: 2));
-      } catch (e) {
-        ArchLog.w('automix', 'skip fade-out slow: $e');
+        // Refill first: a tap right after another tap can land while
+        // the batch is still cleared, and a silent no-op reads broken.
+        _ensureHarmonicBatch();
+        // History first, queue slots second: prev returns what was
+        // just heard (not the queue slot behind the harmonic jump),
+        // and next after a prev restores the redo branch instead of
+        // re-picking.
+        final curId = (_mixIndex >= 0 && _mixIndex < _songs.length)
+            ? _songs[_mixIndex].id
+            : null;
+        int? target;
+        var viaHistory = false;
+        if (curId != null) {
+          target = dir < 0
+              ? _historyStepBack(curId)
+              : _historyStepForward(curId);
+          viaHistory = target != null;
+        }
+        target ??= _mixNeighborIndex(dir > 0 ? 1 : -1);
+        if (target == null) return;
+        if (!viaHistory && curId != null) {
+          final tid = (target >= 0 && target < _songs.length)
+              ? _songs[target].id
+              : null;
+          if (tid != null) _historyAdvance(curId, tid);
+        }
+        ArchLog.i('automix', 'skip fade-out, then jump');
+        // Bounded like the tap path: a stuck gain write degrades to a
+        // cut instead of wedging the skip.
+        try {
+          await _rampTo(0.0, _tapFadeOut)
+              .timeout(const Duration(seconds: 2));
+        } catch (e) {
+          ArchLog.w('automix', 'skip fade-out slow: $e');
+        }
+        ArchLog.i(
+          'automix',
+          'skip ${dir > 0 ? 'next' : 'prev'} -> $target'
+          '${viaHistory ? ' (history)' : ''}',
+        );
+        await _enterEngineAt(target);
+      } finally {
+        _skipping = false;
       }
-      ArchLog.i(
-        'automix',
-        'skip ${dir > 0 ? 'next' : 'prev'} -> $target'
-        '${viaHistory ? ' (history)' : ''}',
-      );
-      await _enterEngineAt(target);
       return;
     }
     final n = _songs.length;
