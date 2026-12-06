@@ -55,9 +55,16 @@ class AutomixEngine {
   /// land late on the new transport.
   bool _live = false;
   int _liveGen = 0;
-  // Last automated B gain, so a mid-blend pause/resume restores the
-  // mix instead of punching the incoming lane in loud.
+  // Last automated lane gains, so a mid-blend pause/resume restores
+  // the mix instead of punching either lane in loud.
+  double _lastLiveA = 1.0;
   double _lastLiveB = 0.0;
+
+  /// Master gain: the single authority for pause/play fades. Every
+  /// automated write (blend loop, crossfade ramp) is scaled by it, so
+  /// a handler fade can never be overwritten 25ms later by the loop —
+  /// that overwrite was the unheard pause fade and the gain-0 resume.
+  double _master = 1.0;
 
   void _cancelRamp() {
     _tick?.cancel();
@@ -166,6 +173,7 @@ class AutomixEngine {
         'loaded: state=${_active.processingState} '
         'dur=${_active.duration?.inSeconds}s',
       );
+      _master = 1.0;
       await _active.setVolume(1.0);
       final ok = await _startPlaying(_active);
       ArchLog.i(
@@ -251,6 +259,7 @@ class AutomixEngine {
   }) async {
     if (_disposed || _crossfading || _live) return false;
     _live = true;
+    _lastLiveA = 1.0;
     _lastLiveB = 0.0;
     final gen = _liveGen;
     final plan = planned.plan;
@@ -315,10 +324,11 @@ class AutomixEngine {
         final raw = liveGains(plan, t);
         knee = smoothKnee(knee, limitTarget(raw));
         final g = applyKnee(raw, knee);
+        _lastLiveA = g.a;
         _lastLiveB = g.b;
         await Future.wait([
-          outgoing.setVolume(g.a),
-          incoming.setVolume(g.b),
+          _autoGain(outgoing, g.a),
+          _autoGain(incoming, g.b),
         ]);
         if (outgoing.processingState == ProcessingState.completed &&
             t > plan.seconds - 1.0) {
@@ -330,7 +340,7 @@ class AutomixEngine {
         await _bassCut(outgoing, outgoingEq, false);
         return false;
       }
-      await incoming.setVolume(1.0);
+      await _autoGain(incoming, 1.0);
       try {
         await outgoing.pause().timeout(const Duration(seconds: 4));
         await outgoing.setVolume(1.0);
@@ -386,7 +396,7 @@ class AutomixEngine {
         await incoming.setSpeed(1.0);
         await _bassCut(incoming, _aActive ? _eqB : _eqA, false);
       } catch (_) {}
-      await incoming.setVolume(1.0);
+      await _autoGain(incoming, 1.0);
       await _startPlaying(incoming);
       try {
         await _active.pause().timeout(const Duration(seconds: 4));
@@ -419,10 +429,8 @@ class AutomixEngine {
       i++;
       final t = (i / steps).clamp(0.0, 1.0);
       final g = crossfadeGains(t);
-      try {
-        await outgoing.setVolume(g.out);
-        await incoming.setVolume(g.in_);
-      } catch (_) {}
+      await _autoGain(outgoing, g.out);
+      await _autoGain(incoming, g.in_);
       if (t >= 1.0) {
         timer.cancel();
         if (!done.isCompleted) done.complete(true);
@@ -431,24 +439,49 @@ class AutomixEngine {
     return done.future;
   }
 
-  /// Volume for pause/play fades. Handler-owned ramps call this; the
-  /// engine itself always ends blends at full gain, so a fresh start
-  /// never inherits a faded level.
+  /// Master gain for pause/play fades. Writes BOTH lanes: mid-blend
+  /// the idle side is audible too, and fading only the active one
+  /// left the incoming track sounding under the pause.
   Future<void> setVolume(double v) async {
     if (_disposed) return;
+    _master = v.clamp(0.0, 1.0);
+    await _writeLanes();
+  }
+
+  /// Raw automated gain for one lane, always scaled by the master.
+  /// Automation never writes a player directly — that is how a fade
+  /// used to get overwritten on the next 25ms tick.
+  Future<void> _autoGain(AudioPlayer p, double g) async {
     try {
-      await _active.setVolume(v);
+      await p.setVolume((g * _master).clamp(0.0, 1.0));
     } catch (_) {}
   }
 
+  /// Re-apply the current mix at the current master. Lane gains are
+  /// remembered raw, so a resume restores the blend's balance rather
+  /// than a single scalar that only ever described one side.
+  Future<void> _writeLanes() async {
+    if (_live) {
+      await Future.wait([
+        _autoGain(_active, _lastLiveA),
+        _autoGain(_idle, _lastLiveB),
+      ]);
+      return;
+    }
+    await _autoGain(_active, 1.0);
+  }
+
   Future<void> pause() async {
+    // Automation must stop writing before the transport parks: a
+    // crossfade ramp timer kept setting gains while paused.
+    _cancelRamp();
     try {
-      await _active.pause();
+      await _active.pause().timeout(const Duration(seconds: 4));
       // Mid-blend the idle lane is audible too: park it or the mix
       // keeps sounding under the pause.
-      if (_live) {
+      if (_live || _crossfading) {
         try {
-          await _idle.pause();
+          await _idle.pause().timeout(const Duration(seconds: 4));
         } catch (_) {}
       }
     } catch (_) {}
@@ -461,17 +494,17 @@ class AutomixEngine {
   Future<void> resumeAt(double volume) async {
     if (_disposed) return;
     try {
+      _master = volume.clamp(0.0, 1.0);
       if (_live) {
-        // Both lanes back at their last automated gains: resuming at
-        // full on one side would punch it in loud over the other.
-        await _idle.setVolume(_lastLiveB.clamp(0.0, 1.0));
-        await _active.setVolume(volume.clamp(0.0, 1.0));
+        // Both lanes back at their last automated balance: resuming
+        // at full on one side would punch it in loud over the other.
+        await _writeLanes();
         await _startPlaying(_active);
         await _startPlaying(_idle);
         return;
       }
       await _idle.setVolume(0.0);
-      await _active.setVolume(volume.clamp(0.0, 1.0));
+      await _autoGain(_active, 1.0);
       await _startPlaying(_active);
     } catch (_) {}
   }
@@ -488,6 +521,9 @@ class AutomixEngine {
     _cancelRamp();
     _live = false;
     _liveGen++;
+    _master = 1.0;
+    _lastLiveA = 1.0;
+    _lastLiveB = 0.0;
     for (final p in [_a, _b]) {
       try {
         await p.stop();

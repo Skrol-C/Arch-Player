@@ -495,8 +495,15 @@ class ArchAudioHandler extends BaseAudioHandler {
               final foregrounded =
                   WidgetsBinding.instance.lifecycleState ==
                   AppLifecycleState.resumed;
-              if (foregrounded && !_player.playing) {
-                await _player.play();
+              final audible = _engine?.playing ?? _player.playing;
+              if (foregrounded && !audible) {
+                // Focus was revoked: ask for it again before resuming.
+                // Engine players never request it themselves, so
+                // without this the resume plays into a dead session.
+                try {
+                  await session.setActive(true);
+                } catch (_) {}
+                await play();
                 ArchLog.i('player', 'resumed after interruption');
               } else if (!foregrounded) {
                 ArchLog.i(
@@ -513,9 +520,13 @@ class ArchAudioHandler extends BaseAudioHandler {
             ArchLog.i('player', 'ducking under transient');
             return;
           }
-          if (_player.playing) {
+          // The engine owns transport when automix is on: the playlist
+          // player is parked there, so testing it alone left every
+          // automix interruption unhandled — audio kept running under
+          // the takeover, then came back silent.
+          if (_engine?.playing ?? _player.playing) {
             _pausedForInterruption = true;
-            await _player.pause();
+            await pause();
           }
         } catch (err) {
           ArchLog.w('player', 'interruption handling failed: $err');
@@ -524,7 +535,7 @@ class ArchAudioHandler extends BaseAudioHandler {
       session.becomingNoisyEventStream.listen((_) async {
         ArchLog.i('player', 'becoming noisy (output lost)');
         try {
-          if (_player.playing) await _player.pause();
+          if (_engine?.playing ?? _player.playing) await pause();
         } catch (err) {
           ArchLog.w('player', 'noisy-pause failed: $err');
         }
@@ -1268,13 +1279,25 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
   /// A no-op when already at full gain.
   Future<void> play() async {
     final engine = _engine;
+    ArchLog.i('player', 'play: vol=${_vol.toStringAsFixed(2)} engine=${engine != null}');
     if (engine != null) {
       await engine.resumeAt(_vol);
     } else {
       await _applyVolume(_vol);
-      await _player.play();
+      // Fire-and-poll: an unbounded await on play() is the silent-resume
+      // bug. The platform starts audio without completing the response,
+      // the await never returns, and _fadeIn never runs — transport
+      // playing, gain still 0 from the pause fade.
+      try {
+        await _playReady();
+      } on TimeoutException {
+        ArchLog.w('player', 'play unconfirmed - fading in anyway');
+      }
     }
+    // Always runs, even when the transport response never came: the
+    // gain must be whole again or the app sits silent while "playing".
     await _fadeIn();
+    ArchLog.i('player', 'play done: vol=${_vol.toStringAsFixed(2)}');
   }
 
   /// Turn automix on/off. On: the engine takes over transport at the
@@ -1954,13 +1977,39 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
   /// Pause with a fade-out: hard stops read as glitches next to
   /// blended transitions. Skips the ramp when already silent.
   Future<void> pause() async {
-    final playing = _engine?.playing ?? _player.playing;
-    if (playing) await _rampTo(0.0, _pauseFade);
-    if (_engine != null) {
-      await _engine!.pause();
-    } else {
-      await _player.pause();
+    final engine = _engine;
+    final playing = engine?.playing ?? _player.playing;
+    ArchLog.i('player', 'pause: vol=${_vol.toStringAsFixed(2)} engine=${engine != null}');
+    // Bounded like every other transport wait: a stuck gain write must
+    // degrade to a hard pause, never leave the fade half-written.
+    if (playing) {
+      try {
+        await _rampTo(0.0, _pauseFade)
+            .timeout(_pauseFade + const Duration(seconds: 1));
+      } catch (_) {
+        await _setVolume(0.0);
+      }
     }
+    if (engine != null) {
+      await engine.pause();
+    } else {
+      await _pauseReady();
+    }
+    ArchLog.i('player', 'paused: vol=${_vol.toStringAsFixed(2)}');
+  }
+
+  /// Fire-and-poll pause: the same platform that eats play() responses
+  /// eats pause() ones (see [_playReady]). An unbounded await here
+  /// stranded the app mid-fade with the transport still running.
+  Future<void> _pauseReady() async {
+    try {
+      unawaited(_player.pause().catchError((_) {}));
+    } catch (_) {}
+    for (var i = 0; i < 50; i++) {
+      if (!_player.playing) return;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    ArchLog.w('player', 'pause unconfirmed after 5s');
   }
 
   @override
