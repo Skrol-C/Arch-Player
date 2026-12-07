@@ -1,6 +1,546 @@
 {
-  "generatedAt": "2026-10-27T10:08:12.527498Z",
+  "generatedAt": "2026-12-07T17:08:05.368766Z",
   "commits": [
+    {
+      "hash": "8a7a199e70d7bed7887e197cdb9ce39ffdcc7399",
+      "message": "roundout: jobs, download lanes, sources, recent searches, update poster",
+      "author": "Skrol-C",
+      "date": "2026-12-07"
+    },
+    {
+      "hash": "d929218aae8426d3492f6aa564cf59a93416fea0",
+      "message": "roundout: catalog jobs page, swipe pager, queue hardening",
+      "author": "Skrol-C",
+      "date": "2026-12-06"
+    },
+    {
+      "hash": "1d689f910bd22a277d6abd317fa046791d506558",
+      "message": "roundout: automix no longer freezes, reshuffles, or mislands",
+      "author": "Skrol-C",
+      "date": "2026-12-06"
+    },
+    {
+      "hash": "c95b7b68c17b29dbcbae135ea24b552ff9fe7acb",
+      "message": "roundout: playback gain authority, bounded pause/play",
+      "author": "Skrol-C",
+      "date": "2026-12-06"
+    },
+    {
+      "hash": "935496766e540df0c1966f7d60b6939267347425",
+      "message": "roundout: verify action, per-track credits, first-class batches",
+      "author": "Skrol-C",
+      "date": "2026-11-25"
+    },
+    {
+      "hash": "c99f6f5aa2b2eb67d06128f9591d7e2ea05cfec7",
+      "message": "roundout: album page download button queues the missing tracks",
+      "author": "Skrol-C",
+      "date": "2026-11-25"
+    },
+    {
+      "hash": "988a99701c9b53be3b75b5c59c1f738d979473e3",
+      "message": "roundout: never queue a collection title as a track",
+      "author": "Skrol-C",
+      "date": "2026-11-25"
+    },
+    {
+      "hash": "bfbf270a8f4b1173cb89e7ebdd73169d0ac54c12",
+      "message": "roundout: queue log names batch id",
+      "author": "Skrol-C",
+      "date": "2026-11-25"
+    },
+    {
+      "hash": "c2369c5b1c21331abb4c92d3b725ba5b14db2f3d",
+      "message": "roundout: album group headings in needle and shade, track jobs unchanged",
+      "author": "Skrol-C",
+      "date": "2026-11-25"
+    },
+    {
+      "hash": "b2ebf473d3e355407797078c035c58532a521d5e",
+      "message": "roundout: catalog reads the needle folder, crates, search, totals",
+      "author": "Skrol-C",
+      "date": "2026-11-19"
+    },
+    {
+      "hash": "0db3bb762f1aedb6374d84c94d2e34483295ab3a",
+      "message": "roundout: record label page, roster scan, catalogue, album-chip wiring",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "87358733fd0e11a07ff1076247cb5b812b2aa4f8",
+      "message": "roundout: discogs lane with token, bios, portraits, release facts",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "32593f446da7b52d98d4e1ef7fbc22df02a0712c",
+      "message": "roundout: translation sheen ping-pongs instead of snapping",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "d7ef578a8408eee3a8714958f7dec4fd1af1ed58",
+      "message": "roundout: auto translation shows when it targets the device language",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "932d16b9a025c801a7c9dacde6a540a8ebd0ecef",
+      "message": "roundout: single assignment for staged lines",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "8c340a670499e54a2b0b9230c467b37c8ec24c69",
+      "message": "roundout: dual lyrics with stacked glass translation lines",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "47a493a120eb38329f752240973dfb857d9d2a78",
+      "message": "roundout: genius query strips feat credits, rungs kept as list",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "165cab43edcfab76277c60d9a0e6aa25d0c5b648",
+      "message": "roundout: genius miss log names attempted rungs",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "c6a643d3ed889b1d78039555f438bb5691f7a4ba",
+      "message": "roundout: genius search falls back through primary artist and stripped titles",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "cd6f45fbebe28d5930153562af3572158fd43384",
+      "message": "roundout: inline annotation marks at line ends, no gaps",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "df4dbff5baef33c70a1706472fd4b08518a1a424",
+      "message": "roundout: genius per-line annotations with sheet UI",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "6846aec663518b7487a18a41668c4ea9566b14fd",
+      "message": "roundout: graft network word timings onto embedded lyric lines",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "3139a44c1a75f2c946c205e7d82e1a81a716d5d0",
+      "message": "roundout: hold glow without float, universal word shadow",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "9c4f62c5a827f99bbfa3195fb9d389bdd14d0c67",
+      "message": "roundout: hold glow fade, word sway, backing lines, word counts",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "e53cfb63462c3a0d6555e2ebfcd755481b246d86",
+      "message": "roundout: zarz catalog reads apple camelcase keys",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "af525283c84b3ae7e789669fa696ab18659d8b0e",
+      "message": "roundout: zarz catalog reads inline attributes first",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "392f5852ba5a743f8e154569b5344bdf90c2e0ad",
+      "message": "roundout: zarz miss autopsy logging",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "39bbb05bf4f2e68f5776fb0b1be63742ef6cec79",
+      "message": "roundout: word hold glow threshold to one second",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "23f0f16e6edd471d7eee63ea223ec7bf372c07cc",
+      "message": "roundout: held-glow, chant sway, emphasis pops for word lines",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "3707441309a4f1d1e4a2d54d935ecac4fe6740b1",
+      "message": "roundout: whack-a-mole word pops for word-timed lines",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "4bd0f75568a608859348f3ec981be2fcbdcbe3f7",
+      "message": "roundout: doctor sheet scheme-aware, no hardcoded light constants",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "7e394a42098bfe04f2189ec979457d93fcc5532f",
+      "message": "roundout: zarz-lrc word-level lane first in every ladder",
+      "author": "Skrol-C",
+      "date": "2026-11-08"
+    },
+    {
+      "hash": "c154f51b08486300df1e922992b17b480353578a",
+      "message": "roundout: dark glass recipe on every dark scheme, not just amoled",
+      "author": "Skrol-C",
+      "date": "2026-11-07"
+    },
+    {
+      "hash": "d39171d4c05ac12f847b47a9465c992049114c60",
+      "message": "roundout: deezer preview fallback plus remote playlist hairlines",
+      "author": "Skrol-C",
+      "date": "2026-11-07"
+    },
+    {
+      "hash": "72450064249883715c6df16c8a8852735fa61647",
+      "message": "roundout: search playlists open the remote playlist page",
+      "author": "Skrol-C",
+      "date": "2026-11-07"
+    },
+    {
+      "hash": "f0d329ad56c1331a37477dc5b772d55505ab0c55",
+      "message": "roundout: preview taps surface the mounted player route",
+      "author": "Skrol-C",
+      "date": "2026-11-07"
+    },
+    {
+      "hash": "5f80c4b62baaa54300573c64a6f5d55548ceca18",
+      "message": "roundout: player open guard reads mounted routes, not latched flag",
+      "author": "Skrol-C",
+      "date": "2026-11-07"
+    },
+    {
+      "hash": "00c4df11d162b9f96badd11148221690794439b8",
+      "message": "roundout: larger collapsed title plus shade autocancel fix",
+      "author": "Skrol-C",
+      "date": "2026-11-07"
+    },
+    {
+      "hash": "448d6b065fe07c2aa670ff06f6d0da3f11ac6ae7",
+      "message": "roundout: voice-aware collapsed artist title, wordmark plus display voice",
+      "author": "Skrol-C",
+      "date": "2026-11-07"
+    },
+    {
+      "hash": "2f58605626e888197a5cab2f4b736096d658e68e",
+      "message": "roundout: display-side per-track credit on artist pages",
+      "author": "Skrol-C",
+      "date": "2026-11-07"
+    },
+    {
+      "hash": "428bcf60709f53b4539371c14d34ac0673d7c919",
+      "message": "roundout: provider-resolved pull credits, page context fallback",
+      "author": "Skrol-C",
+      "date": "2026-11-07"
+    },
+    {
+      "hash": "0c24c49662e972894eacf2a98255b17068f6ebea",
+      "message": "roundout: notification tap routing, needle tab plus player screen",
+      "author": "Skrol-C",
+      "date": "2026-11-07"
+    },
+    {
+      "hash": "ec4dcea195b8364ee1969a4a69a32bc49b03e578",
+      "message": "roundout: shade art on queue notifications plus prune on drain",
+      "author": "Skrol-C",
+      "date": "2026-11-07"
+    },
+    {
+      "hash": "1f0ee10b72c727ea6bacd44d844296de7197d532",
+      "message": "roundout: phase 1-2, rust probe plus batch, jobs notify plus queue persist",
+      "author": "Skrol-C",
+      "date": "2026-11-07"
+    },
+    {
+      "hash": "4ef6a5ef61127ccd61cb3578f114ae670cb39eff",
+      "message": "docs: fix release badge case, drop account/update badges",
+      "author": "Skrol-C",
+      "date": "2026-10-29"
+    },
+    {
+      "hash": "7b3a9359251783df7570daefc9ad1d4d1e957e3d",
+      "message": "docs: truly rounded README logo",
+      "author": "Skrol-C",
+      "date": "2026-10-29"
+    },
+    {
+      "hash": "6489ea274f6d026d77dcc1396c8003363f24242e",
+      "message": "docs: plain-case local-first line",
+      "author": "Skrol-C",
+      "date": "2026-10-29"
+    },
+    {
+      "hash": "0a00126adda152a46a7c053ecee9703b163e604f",
+      "message": "docs: rounded logo + bold local-first line",
+      "author": "Skrol-C",
+      "date": "2026-10-29"
+    },
+    {
+      "hash": "e823e903703c4cb19c0b922f5024da5b6e3685d0",
+      "message": "docs: restore original tagline",
+      "author": "Skrol-C",
+      "date": "2026-10-29"
+    },
+    {
+      "hash": "f9c0d3e16c71fdc5e18f0bd8399f96cf1c4c6e9a",
+      "message": "docs: README glow-up (badges, one-liner features)",
+      "author": "Skrol-C",
+      "date": "2026-10-29"
+    },
+    {
+      "hash": "bd064a4329302bb127eeb059ceaf203410cfd89f",
+      "message": "release: bump to 1.0.2+3 (dock pill insets)",
+      "author": "Skrol-C",
+      "date": "2026-10-29"
+    },
+    {
+      "hash": "ae97737b343f2699e01489c2b9cf4621617222d0",
+      "message": "dock: float pill above per-device system nav insets",
+      "author": "Skrol-C",
+      "date": "2026-10-29"
+    },
+    {
+      "hash": "1cbf1480d6833901db5c3e2006c3f045f185cf1b",
+      "message": "release: ArchPlayer asset names + 8-commit notes with full-changelog link",
+      "author": "Skrol-C",
+      "date": "2026-10-29"
+    },
+    {
+      "hash": "aff59820d7deed5fc9963b6d1f67b895e6115c89",
+      "message": "release: bump to 1.0.1+2 (AMOLED modal + glass text fixes)",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "604c6d1aa69730edeba3ecd15d540a107974930a",
+      "message": "AMOLED: scheme-aware playlist modals, glass-veiled text on onSurface",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "5d7522fa74a22464d116721c8831e4e6d097d7d0",
+      "message": "release: expand NDK paths in shell, detect clang version",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "fce0596143e887cedc4e0c5115d1322bd7f8e7cd",
+      "message": "release: find libclang dynamically on runner",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "daa9025639ab028e7a954402a3f1611e8fe5c844",
+      "message": "fonts: commit OFL/Apache faces so CI can bundle assets",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "104fa80e6dbf28ae48dcab9f36624db9b57f8be2",
+      "message": "release: generate secrets.local.dart in CI from repo secrets",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "fbd68be9da903d97b2824f25c94e66feca21cd89",
+      "message": "release: env-based keystore gating (secrets banned in if) + gradle reads CI env",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "5ba4e64704804a2107ff322f97b97da72bb54cdb",
+      "message": "release: pin Flutter 3.47.2, sdkmanager path, manual dispatch",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "f2ea1c762d50f5a6a358772df79c5cedc43bca5f",
+      "message": "release: tag-built GitHub releases + shared release-key signing (local + CI)",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "14bc7adf5370ebf2cb5decb4d9907468044e76f6",
+      "message": "docs(readme): real screenshots, honest features, generic toolchain, extensions FAQ",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "951f79820515e024013379790c300fe391181974",
+      "message": "docs: real screenshots + screenshots exception to the local-docs rule",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "e9f6de12aa4bab444a73210f54407eb868b0edb4",
+      "message": "docs: public README front door; align updater repo casing",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "cbf53398c858afb7afa12bfd0535257aebebdff9",
+      "message": "feat(updater): view full changelog link in update dialog",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "811ac896fe9007bc98437e5fb608fb62162c4d2c",
+      "message": "feat(updater): squarer dialog, pink version line, fade+scale entrance",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "4e9c563b0174903b0ba2d0b413efddc0964a67a4",
+      "message": "fix(updater): dialog sizes to content via Dialog shell",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "5f7c6f077477ef6d9307b06dc5caed4bda328b0b",
+      "message": "feat(updater): centered glass dialog, Mornye grammar",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "744e096f7881640f2610088584bc2eff0df2206d",
+      "message": "feat(updater): debug preview rows for the update dialog",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "78c032ceb6f261799a173d8046501647de93a469",
+      "message": "fix(updater): drop ota_update, hand-roll sideload install",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "423fd3bb0238f57a51ee86fc8e01f18aa66d126a",
+      "message": "feat(updater): real updates â€” check, glass dialog, skips, sideload install",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "d41682d6fc1c9463e4922be17d0598121bd4a3b2",
+      "message": "feat(settings): v2 cards, Cupertino icons, About rebuild, tap-the-phone themes",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "f311d95017addb96e1f842ccc3a0d88aa536fb0e",
+      "message": "feat(settings): v2 glow-up â€” grouped cards, Cupertino icons, About rebuild, tap-the-phone themes",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "c36b941f434f443f7b7a1ef499e45e44c197fe2f",
+      "message": "fix(artists): one face per person â€” portraits never borrow the track cover",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "6de2a709392ef6e6817af810c162eaff670da26c",
+      "message": "feat(artist): self-refreshing page, lenient metadata lanes, pager headroom",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "a3c65f2543d4993aafbfec12d4a79b2666ffaf33",
+      "message": "fix(album): hoist remote album detail future; carry cover art into Needle jobs",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "a4313a6571e1412d50bd12b958c2eae7b16c6120",
+      "message": "feat(amoled): true-black pass across every screen + dark glass",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "028b66ce590fcb7bd24501257c49c5eb2792ce14",
+      "message": "Seekbar: restore 5px track thickness (2px hairline too thin)",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "d00aefa773a718e2f98840354f9258fc6644c39c",
+      "message": "Seekbar: plain hairline LTR fill, glass thumb drag-only",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "d349c5080613b7a23b6bf60346ce0595e71acb64",
+      "message": "feat(player): ArchSeekBar glass pill-thumb seekbar replaces bidirectional scrub",
+      "author": "Skrol-C",
+      "date": "2026-10-28"
+    },
+    {
+      "hash": "4f3f8de14bfd1271a60dd45f77bd01b6cc4a1686",
+      "message": "feat(glass-v2): morph menus everywhere, glass switches, Mornye repo",
+      "author": "Skrol-C",
+      "date": "2026-10-27"
+    },
+    {
+      "hash": "b7d0141ad6c4b61243dd498fad26b91e99d90556",
+      "message": "Merge branch 'glass-v2'",
+      "author": "Skrol-C",
+      "date": "2026-10-27"
+    },
+    {
+      "hash": "a92add45aa54c8dc0205c1f2701e4188513b196f",
+      "message": "feat(glass-v2): melted pill with spring goo",
+      "author": "Skrol-C",
+      "date": "2026-10-27"
+    },
+    {
+      "hash": "af231d409ff7f31d9ab0a0bb7c4d385ca7438768",
+      "message": "fix(pill): self-healing flags, narrow windows, gray collapse",
+      "author": "Skrol-C",
+      "date": "2026-10-27"
+    },
+    {
+      "hash": "ce60b0fc19880feb43f4cf48290bcac74a385272",
+      "message": "feat(glass-v2): button flows into menu, InkWell debug-assert fixes",
+      "author": "Skrol-C",
+      "date": "2026-10-27"
+    },
+    {
+      "hash": "3851414296434e01167c6745a38c26f1cbac9875",
+      "message": "blend-live: smoothed limiter knee (instant attack, slow release) + ceiling 1.25",
+      "author": "Skrol-C",
+      "date": "2026-10-27"
+    },
+    {
+      "hash": "9da77796d61367044b9217326377a805b96fb67b",
+      "message": "blend-live: two-player live blend on just_audio (recipe gains, EQ bass swap, sum limiter)",
+      "author": "Skrol-C",
+      "date": "2026-10-27"
+    },
+    {
+      "hash": "7f95ce0a586626da03e8b099ed11afb3721e06da",
+      "message": "automix freeze: shed network metadata before the single-flight DSP claim",
+      "author": "Skrol-C",
+      "date": "2026-10-27"
+    },
+    {
+      "hash": "c32da6c6e519cce62d266b94f6accf37f202467a",
+      "message": "settings v2: mornye-mapped hub + wired rows + SAF folders + arch toggles + AMOLED + changelog/updater/about",
+      "author": "Skrol-C",
+      "date": "2026-10-27"
+    },
     {
       "hash": "419ef5b7ebb4572424db17730b61adf9a5c41c47",
       "message": "automix: tame echo envelope (send fade-in, lowered taps, feathered tail)",
@@ -326,8 +866,62 @@
       "date": "2026-10-25"
     },
     {
+      "hash": "c31f29c327e6d47cdf6e525985418c47756adf70",
+      "message": "fix(glass-v2): true seed dot - width pin only while menu shown, center-anchor droplet",
+      "author": "Skrol-C",
+      "date": "2026-10-25"
+    },
+    {
+      "hash": "0c761d3ad6bcc57b1c832efd1cd9ade209fd840f",
+      "message": "fix(glass-v2): rigid artists trigger, unmistakable glass lens",
+      "author": "Skrol-C",
+      "date": "2026-10-25"
+    },
+    {
+      "hash": "ea20783376d29622e9941db7e3fc9cfe666075bd",
+      "message": "fix(glass-v2): tether morph neck to button edge, glass trigger button",
+      "author": "Skrol-C",
+      "date": "2026-10-25"
+    },
+    {
+      "hash": "9eab5c61b3d32cc0620a83acc265321cc8157886",
+      "message": "feat(glass-v2): constructed morph - explicit center anchor neck, content rides package clock",
+      "author": "Skrol-C",
+      "date": "2026-10-25"
+    },
+    {
+      "hash": "e3884d20c9c225a9b416d452931d5533ae4bd3fa",
+      "message": "feat(glass-v2): point-origin fast morph - 0.40s spring, alignmentFor seed at button",
+      "author": "Skrol-C",
+      "date": "2026-10-25"
+    },
+    {
+      "hash": "f04fe5bd70bf71a149cd4a03c7639dbe4572a886",
+      "message": "feat(glass-v2): water-flow morph - 150ms seed hold, 0.8s slowed spring, soft drain",
+      "author": "Skrol-C",
+      "date": "2026-10-25"
+    },
+    {
       "hash": "bc2f49df5a7de62b8a3b29301e498c6adada954b",
       "message": "Dedupe notif art: _attachArtFile skips when song id unchanged",
+      "author": "Skrol-C",
+      "date": "2026-10-24"
+    },
+    {
+      "hash": "ad2e99ebddde0f27be59267b45b62ae6fe0ee393",
+      "message": "fix(glass-v2): artists view-menu trigger is a real glass lens so morph melts from the button",
+      "author": "Skrol-C",
+      "date": "2026-10-24"
+    },
+    {
+      "hash": "74d21d11b7638b2dd90f9a6bfec27da1b8c8375a",
+      "message": "fix(glass-v2): morph menu melts out of tapped button via anchoredPop",
+      "author": "Skrol-C",
+      "date": "2026-10-24"
+    },
+    {
+      "hash": "f38d22f7f20fba53305b8b0a63938b0fb38513ac",
+      "message": "feat(glass-v2): revive native morph menu + house touch recipe",
       "author": "Skrol-C",
       "date": "2026-10-24"
     },
@@ -606,246 +1200,6 @@
       "message": "File art: hero draws the cover from the file, Opus tags fixed",
       "author": "Skrol-C",
       "date": "2026-10-17"
-    },
-    {
-      "hash": "1f84f1f037e5b3b275de0151b62c361342e02da7",
-      "message": "Fonts: 60 display voices, binaries local-only",
-      "author": "Skrol-C",
-      "date": "2026-10-16"
-    },
-    {
-      "hash": "38b951ad3bc0d49388033da2146c44ffc80e658b",
-      "message": "Needle pull metadata: embed at pull, hi-res art, catalog truth",
-      "author": "Skrol-C",
-      "date": "2026-10-16"
-    },
-    {
-      "hash": "b96a110ab701c7fce171b6df707eaacf0787bcff",
-      "message": "Player menu: Song Doctor + Lyric Finder placeholders",
-      "author": "Skrol-C",
-      "date": "2026-10-16"
-    },
-    {
-      "hash": "f8edb4985d5b4d979a4c33bb45ae19ec7912eabb",
-      "message": "Needle hub: queue, sheet, catalog, structure, motion",
-      "author": "Skrol-C",
-      "date": "2026-10-16"
-    },
-    {
-      "hash": "696f094584a083fe062bd47de5a4c2ab863d7c15",
-      "message": "Art flicker kill: memoized art futures, sticky art extras",
-      "author": "Skrol-C",
-      "date": "2026-10-16"
-    },
-    {
-      "hash": "45ae628fabf957d8f264069983c4c769d3e39cbb",
-      "message": "Rust batch: resume + fingerprint (device-proven)",
-      "author": "Skrol-C",
-      "date": "2026-10-16"
-    },
-    {
-      "hash": "e7cefe7333b1c776d0ce0f92b86049b88aa342ec",
-      "message": "Preview art network fallback + trailing play mark",
-      "author": "Skrol-C",
-      "date": "2026-10-15"
-    },
-    {
-      "hash": "a6156abace408980fcd249df952d62c2e4cbbb0a",
-      "message": "Search destination + Song page + previews",
-      "author": "Skrol-C",
-      "date": "2026-10-15"
-    },
-    {
-      "hash": "2798ca58c4194313278019710996181f0098e840",
-      "message": "Needle compat: port host API, signed sessions, downloads, verify sheet, search + pull UI",
-      "author": "Skrol-C",
-      "date": "2026-10-15"
-    },
-    {
-      "hash": "98434d8ec58e78919905002dd27845b864b50f78",
-      "message": "Needle foundation: tagging fix, album merge, settings UI, Rust core + sandbox + host bridge",
-      "author": "Skrol-C",
-      "date": "2026-10-14"
-    },
-    {
-      "hash": "ee894a4b3b1ff28c873c7d4b8cf4226c5bd54379",
-      "message": "Menu saga closed: single morphed lens, shared cascade, consistent sheets",
-      "author": "Skrol-C",
-      "date": "2026-10-13"
-    },
-    {
-      "hash": "c237c5ed5b721071b11fc9c552ecdc77ee45fbd4",
-      "message": "Menu: opaque travel + cover-dissolve glass turn-on (issue 650 trick base)",
-      "author": "Skrol-C",
-      "date": "2026-10-13"
-    },
-    {
-      "hash": "3e57b52ced01834f8bc60ab52f7d92a85d5d82fe",
-      "message": "Player pass: release notification keep, chevron out, SF icons, smoothness, lyrics stage, transport overhaul, menu rebuild",
-      "author": "Skrol-C",
-      "date": "2026-10-13"
-    },
-    {
-      "hash": "8d4293ed0291bd6842903df15b33d31dee12f206",
-      "message": "Hero bleed: long melt scrim + artist-tone wash, no hard photo cutoff",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "9249ade75c0b1a9b3e4436e9507f0307cb3ec181",
-      "message": "Fix zone mismatch: binding init inside guarded zone",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "9b3cb195cc1b014bfbbd306b0668947fc78090e7",
-      "message": "Chore: untrack reference screenshots (local design input only)",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "7ea203d6df47a4906f5857c5ad582fc3b4c472f7",
-      "message": "Artist restyle: action row, ranked Popular+expand, overflow menus, bucket counts, editorial About",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "b23c52463cd325bca4030d7824522377f6ca5966",
-      "message": "Display name Arch Player; Arch icon set (densities + adaptive/mono); preview art + guarded playback",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "3dbc0e68611b771fbe01dc58cbf0daa1c0a5bf2a",
-      "message": "Phase 1 engine: guided setup, own scan, atomic playback, white library + artist + player",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "d071e119eda77ccf391f4190a3a86c377dab6a44",
-      "message": "Fix: Settings destination renders real hub, not demo list",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "497ba87856217cc59e6c8e2e126eee1459baa515",
-      "message": "Settings hub: Apple-grouped white cards, log screen, Needle teaser",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "023a4078c5c97dd690d370196d7875e0300a3fdc",
-      "message": "Phase 0: clean v2 scaffold (white theme, file logging, error net, pill trial), Gradle diet",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "ade8a5bb2e96e8645cf571d253b6a1fce33d20f7",
-      "message": "Remove Home destination (library-first focus)",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "fa113ad47e05330f31d0335a799c8e8067e3fe38",
-      "message": "Starve the blank: cap all decoded images, global image cache ceilings",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "2eccd6665e6c996fb8241197a924fa3721d1a4c7",
-      "message": "Home diagnostics: build breadcrumbs, loading-aware body, fresh-mount destination keys",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "abe21a8e5e72ec443778bf029f68673bd9b5d0da",
-      "message": "Unwedge player: 20s queue timeout, guarded taps everywhere, no silent hangs",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "91e59245ac36fe7737f645c92352f50f317ba7e0",
-      "message": "Kill Hero flight + same-artist double-push guard (route corruption -> blank pages)",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "43b5479b55f2573b4da55ef50554feae80655afa",
-      "message": "Trace preview lifecycle; isCurrent by id (no more all-rows-lit)",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "f6a813d64360f475a9083ade61f4ffefcd31a8af",
-      "message": "Diagnostics: opaque loading scaffold, scan breadcrumbs, native channel timing logs",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "d8004431e528b54ce40fed584a807a025a0a7b57",
-      "message": "Blank curse: unique Hero tags, preview single-flight+errors, error net, LRU art, atomic validated cache",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "c7a63099cfe8a9022837024b8018f2df2760c3c1",
-      "message": "Artist v2: cover fan hubs, heart follow, CAA art pipeline, Apple-calm pass",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "68a4e5f2cc80902823af9e319b9ec95da9da6f58",
-      "message": "Artist page: hero + real top songs with previews, spring-out hubs, gallery, motion tokens",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "c62887fe3a9275aed6144f29df086cf371954d16",
-      "message": "Survival pass: untinted notif icon, wake/battery perms, audio-first startup, battery exemption row, drop unused deps",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "e081d0840ecf18c85f23676537dd9a9909809626",
-      "message": "Fixes: channel work off main thread (ANR), real notification icon + permission",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "1ec575a9befe1117ff0ab984db573ba152028d94",
-      "message": "Speed pass: parallel pic/bio/releases, progressive artist render, cached portraits, prefetch top artists, fix post-await ref reads",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "cf383fc96dc949a70b0fb1d765053a68aaaa0a1e",
-      "message": "Engine parity: own MediaStore channel, just_audio+audio_service, folders, search/sort, MB+Deezer+Last.fm artist pages",
-      "author": "Skrol-C",
-      "date": "2026-10-09"
-    },
-    {
-      "hash": "928cd619c58822f902ae99598caaadd305070e7e",
-      "message": "Chore: docs live locally, repo holds code",
-      "author": "Skrol-C",
-      "date": "2026-10-08"
-    },
-    {
-      "hash": "203649fc71fdcf451f1ff326f408a8a3950f0b44",
-      "message": "Needle plan: provider-system design (core once, community adapters, registry phases)",
-      "author": "Skrol-C",
-      "date": "2026-10-08"
-    },
-    {
-      "hash": "5a81de4544054c3a6226d648d517d873eaeab0e2",
-      "message": "Glass pill presence: proper withImpeller placement, Arch red selection, brighter items, slide animation",
-      "author": "Skrol-C",
-      "date": "2026-10-08"
-    },
-    {
-      "hash": "1caa735cef08794a9e912e1fe827f7379bbcef95",
-      "message": "Flutter return: clean scaffold + liquid glass pill trial (green screen)",
-      "author": "Skrol-C",
-      "date": "2026-10-08"
     }
   ]
 }

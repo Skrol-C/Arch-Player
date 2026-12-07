@@ -68,7 +68,7 @@ class NeedleCore
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1793337736;
+  int get rustContentHash => -2026239462;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -80,6 +80,8 @@ class NeedleCore
 }
 
 abstract class NeedleCoreApi extends BaseApi {
+  Future<String> crateApiNeedleAudioProbe({required String path});
+
   Stream<DownloadProgress> crateApiNeedleDownload({
     required BigInt jobId,
     required String url,
@@ -129,6 +131,8 @@ abstract class NeedleCoreApi extends BaseApi {
 
   Future<String> crateApiNeedleFingerprint({required String path});
 
+  Future<String> crateApiNeedleFingerprintBatch({required String pathsJson});
+
   Future<String> crateApiNeedlePing({required String nonce});
 
   Future<String> crateApiNeedleSelftest();
@@ -144,6 +148,34 @@ class NeedleCoreApiImpl extends NeedleCoreApiImplPlatform
     required super.generalizedFrbRustBinding,
     required super.portManager,
   });
+
+  @override
+  Future<String> crateApiNeedleAudioProbe({required String path}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 1,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNeedleAudioProbeConstMeta,
+        argValues: [path],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNeedleAudioProbeConstMeta =>
+      const TaskConstMeta(debugName: "needle_audio_probe", argNames: ["path"]);
 
   @override
   Stream<DownloadProgress> crateApiNeedleDownload({
@@ -166,7 +198,7 @@ class NeedleCoreApiImpl extends NeedleCoreApiImplPlatform
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 1,
+              funcId: 2,
               port: port_,
             );
           },
@@ -198,7 +230,7 @@ class NeedleCoreApiImpl extends NeedleCoreApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 3,
             port: port_,
           );
         },
@@ -229,7 +261,7 @@ class NeedleCoreApiImpl extends NeedleCoreApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 4,
             port: port_,
           );
         },
@@ -271,7 +303,7 @@ class NeedleCoreApiImpl extends NeedleCoreApiImplPlatform
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 4,
+              funcId: 5,
               port: port_,
             );
           },
@@ -312,7 +344,7 @@ class NeedleCoreApiImpl extends NeedleCoreApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 6,
             port: port_,
           );
         },
@@ -346,7 +378,7 @@ class NeedleCoreApiImpl extends NeedleCoreApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 7,
             port: port_,
           );
         },
@@ -384,7 +416,7 @@ class NeedleCoreApiImpl extends NeedleCoreApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 8,
             port: port_,
           );
         },
@@ -428,7 +460,7 @@ class NeedleCoreApiImpl extends NeedleCoreApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 9,
             port: port_,
           );
         },
@@ -475,7 +507,7 @@ class NeedleCoreApiImpl extends NeedleCoreApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 10,
             port: port_,
           );
         },
@@ -494,6 +526,37 @@ class NeedleCoreApiImpl extends NeedleCoreApiImplPlatform
       const TaskConstMeta(debugName: "needle_fingerprint", argNames: ["path"]);
 
   @override
+  Future<String> crateApiNeedleFingerprintBatch({required String pathsJson}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(pathsJson, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNeedleFingerprintBatchConstMeta,
+        argValues: [pathsJson],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNeedleFingerprintBatchConstMeta =>
+      const TaskConstMeta(
+        debugName: "needle_fingerprint_batch",
+        argNames: ["pathsJson"],
+      );
+
+  @override
   Future<String> crateApiNeedlePing({required String nonce}) {
     return handler.executeNormal(
       NormalTask(
@@ -503,7 +566,7 @@ class NeedleCoreApiImpl extends NeedleCoreApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 12,
             port: port_,
           );
         },
@@ -530,7 +593,7 @@ class NeedleCoreApiImpl extends NeedleCoreApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 13,
             port: port_,
           );
         },
@@ -557,7 +620,7 @@ class NeedleCoreApiImpl extends NeedleCoreApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 14,
             port: port_,
           );
         },

@@ -60,7 +60,7 @@ Future<void> showDoctorSheet(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: LiquidGlassLens(
         style:
-            ArchGlass.sheet(radius: 28, amoled: isAmoledScheme(context)),
+            ArchGlass.sheet(radius: 28, dark: isDarkGlass(context)),
         child: _DoctorSheet(songRef: songRef, initialPage: initialPage),
       ),
     ),
@@ -106,7 +106,7 @@ class _DoctorSheetState extends State<_DoctorSheet> {
               width: 40,
               height: 4,
               decoration: BoxDecoration(
-                color: ink.withValues(alpha: 0.15),
+                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -137,7 +137,7 @@ class _DoctorSheetState extends State<_DoctorSheet> {
                     shape: BoxShape.circle,
                     color: _page == i
                         ? archPink
-                        : inkDim.withValues(alpha: 0.3),
+                        : Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
                   ),
                 ),
             ],
@@ -216,13 +216,13 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
   Widget build(BuildContext context) {
     final owned = _owned;
     if (owned == null) {
-      return const Center(
+      return Center(
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: 48),
           child: Text(
             'Song Doctor works on songs in your library. Swipe for the Lyric Finder.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: inkDim, fontSize: 14),
+            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 14),
           ),
         ),
       );
@@ -244,9 +244,9 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
                     CircularProgressIndicator(color: archPink, strokeWidth: 2),
               ),
             ),
-            error: (_, _) => const Text(
+            error: (_, _) => Text(
               'Could not read this file.',
-              style: TextStyle(color: inkDim, fontSize: 14),
+              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 14),
             ),
             data: (fields) => _body(context, owned, fields),
           ),
@@ -279,11 +279,11 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
           height: 100,
           memCacheWidth: 200,
           fit: BoxFit.cover,
-          errorWidget: (_, _, _) => _artFallback(),
+          errorWidget: (_, _, _) => _artFallback(context),
         ),
       );
     } else {
-      art = _artFallback();
+      art = _artFallback(context);
     }
     final voice = artistVoiceOf(
         r.artist.isEmpty || r.artist == 'Unknown artist'
@@ -322,7 +322,7 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
                 r.artist.isEmpty ? 'Unknown artist' : r.artist,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: inkDim, fontSize: 13),
+                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13),
               ),
             ],
           ),
@@ -331,15 +331,15 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
     );
   }
 
-  Widget _artFallback() {
+  Widget _artFallback(BuildContext context) {
     return Container(
       width: 100,
       height: 100,
       decoration: BoxDecoration(
-        color: paperRaised,
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(20),
       ),
-      child: const Icon(CupertinoIcons.music_note, color: inkDim, size: 40),
+      child: Icon(CupertinoIcons.music_note, color: Theme.of(context).colorScheme.onSurfaceVariant, size: 40),
     );
   }
 
@@ -362,7 +362,7 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
             width: double.infinity,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: paperRaised,
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
               borderRadius: BorderRadius.circular(18),
             ),
             child: Column(
@@ -373,9 +373,9 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'Identify it first — filename, then fingerprint.',
-                  style: TextStyle(color: inkDim, fontSize: 13),
+                  style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13),
                 ),
                 const SizedBox(height: 10),
                 FilledButton(
@@ -446,9 +446,9 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
         ),
         const SizedBox(height: 4),
         if (presentKeys.isEmpty)
-          const Text(
+          Text(
             'Nothing yet.',
-            style: TextStyle(color: inkDim, fontSize: 14),
+            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 14),
           )
         else
           Container(
@@ -456,7 +456,7 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
             padding:
                 const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             decoration: BoxDecoration(
-              color: paperRaised,
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
               borderRadius: BorderRadius.circular(18),
             ),
             child: Column(
@@ -506,7 +506,7 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
         ],
         if (_status != null) ...[
           const SizedBox(height: 12),
-          Text(_status!, style: const TextStyle(color: inkDim, fontSize: 13)),
+          Text(_status!, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13)),
         ],
       ],
     );
@@ -517,13 +517,13 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: clean ? paperRaised : archPink.withValues(alpha: 0.12),
+        color: clean ? Theme.of(context).colorScheme.surfaceContainerHighest : archPink.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Text(
         clean ? 'Complete' : '$missing missing',
         style: TextStyle(
-          color: clean ? inkDim : archPink,
+          color: clean ? Theme.of(context).colorScheme.onSurfaceVariant : archPink,
           fontSize: 12,
           fontWeight: FontWeight.w800,
         ),
@@ -541,7 +541,7 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
         title: Text(label, style: const TextStyle(fontSize: 14)),
         subtitle: Text('N/A',
             style:
-                TextStyle(color: inkDim.withValues(alpha: 0.7), fontSize: 14)),
+                TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.7), fontSize: 14)),
         trailing: ArchSwitch(
           value: _selected.contains(key),
           onChanged: (on) {
@@ -572,7 +572,7 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
           SizedBox(
             width: 110,
             child:
-                Text(label, style: const TextStyle(color: inkDim, fontSize: 14)),
+                Text(label, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 14)),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -741,7 +741,7 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: paperRaised,
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
@@ -753,9 +753,9 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
           ),
           const SizedBox(height: 8),
           if (rows.isEmpty)
-            const Text(
+            Text(
               'Nothing found for the selected fields.',
-              style: TextStyle(color: inkDim, fontSize: 14),
+              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 14),
             )
           else
             for (final r in rows) ...[
@@ -795,7 +795,7 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(color: inkDim, fontSize: 12)),
+        Text(label, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12)),
         const SizedBox(height: 2),
         Container(
           width: double.infinity,
@@ -813,7 +813,7 @@ class _DoctorPageState extends ConsumerState<_DoctorPage> {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: inkDim.withValues(alpha: 0.8),
+                  color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
                   fontSize: 14,
                   decoration: TextDecoration.lineThrough,
                 ),
@@ -1243,12 +1243,13 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
   Future<void> _poll() async {
     final svc = ref.read(metadataServiceProvider);
     final r = _r;
-    // Rounds 1+2 share one LRCLib fetch: a single response carries
-    // both syncedLines and lyricsfile words, so fetching twice
-    // doubles traffic for the same bytes.
+    // Rounds 1+2 share fetches: Zarz-LRC word-sync is tried first
+    // (concurrently with one LRCLib fetch) since a single Zarz
+    // response carries both synced lines and word timings; the
+    // best-words doc wins and the synced round reuses it.
     LyricDoc lrc = const LyricDoc();
     try {
-      lrc = await svc.lrclibDocFor(
+      lrc = await svc.wordFirstDocFor(
         artist: r.artist,
         title: r.title,
         album: r.album,
@@ -1349,7 +1350,7 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
         children: [
           Row(
             children: [
-              const Icon(CupertinoIcons.text_bubble, color: ink, size: 22),
+              Icon(CupertinoIcons.text_bubble, color: Theme.of(context).colorScheme.onSurface, size: 22),
               const SizedBox(width: 10),
               const Expanded(
                 child: Text(
@@ -1407,7 +1408,7 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
           if (_status != null) ...[
             const SizedBox(height: 12),
             Text(_status!,
-                style: const TextStyle(color: inkDim, fontSize: 13)),
+                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13)),
           ],
         ],
       ),
@@ -1421,12 +1422,12 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
         width: double.infinity,
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: paperRaised,
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(18),
         ),
-        child: const Text(
+        child: Text(
           'Remote track — lyrics resolve when you play it.',
-          style: TextStyle(color: inkDim, fontSize: 14),
+          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 14),
         ),
       );
     }
@@ -1448,14 +1449,14 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
           width: double.infinity,
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: paperRaised,
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
             borderRadius: BorderRadius.circular(18),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Now',
-                  style: TextStyle(color: inkDim, fontSize: 12)),
+              Text('Now',
+                  style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12)),
               const SizedBox(height: 2),
               Text(label,
                   style: const TextStyle(
@@ -1492,7 +1493,7 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
           border: Border.all(
             color: selected
                 ? archPink
-                : ink.withValues(alpha: 0.15),
+                : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.15),
           ),
         ),
         child: Column(
@@ -1501,7 +1502,7 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
               name,
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: selected ? Colors.white : ink,
+                color: selected ? Colors.white : Theme.of(context).colorScheme.onSurface,
                 fontWeight: FontWeight.w700,
                 fontSize: 14,
               ),
@@ -1512,7 +1513,7 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
                 style: TextStyle(
                   color: selected
                       ? Colors.white.withValues(alpha: 0.8)
-                      : inkDim.withValues(alpha: 0.7),
+                      : Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
                   fontSize: 11,
                 ),
               )
@@ -1522,7 +1523,7 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
                 width: 14,
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
-                  color: selected ? Colors.white : inkDim,
+                  color: selected ? Colors.white : Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
           ],
@@ -1552,7 +1553,7 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: paperRaised,
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
@@ -1560,7 +1561,7 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
         children: [
           Text(
             _sourceLabel(doc),
-            style: const TextStyle(color: inkDim, fontSize: 12),
+            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
           ),
           const SizedBox(height: 6),
           if (note.isNotEmpty)
@@ -1568,8 +1569,8 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
                 style:
                     const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
           if (lines.isEmpty && note.isEmpty)
-            const Text('Nothing here yet.',
-                style: TextStyle(color: inkDim, fontSize: 14))
+            Text('Nothing here yet.',
+                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 14))
           else
             for (final l in lines)
               Padding(
@@ -1605,6 +1606,7 @@ class _FinderPageState extends ConsumerState<_FinderPage> {
       LyricSource.embedded => 'Embedded lyrics',
       LyricSource.lrclib => 'LRCLib',
       LyricSource.paxsenix => 'External source',
+      LyricSource.zarz => 'Zarz-LRC',
       LyricSource.none => '',
     };
   }

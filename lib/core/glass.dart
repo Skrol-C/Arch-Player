@@ -67,30 +67,31 @@ abstract final class ArchGlass {
   );
 
   /// Capsules and bars (mini, back chip, sheets): refractive frost
-  /// that adapts to the backdrop. `amoled` swaps the white veil for
-  /// the dark one and eases the bend.
-  static LiquidGlassStyle capsule({double radius = 34, bool amoled = false}) =>
+  /// that adapts to the backdrop. `dark` swaps the white veil for
+  /// the dark one and eases the bend. True for every dark scheme,
+  /// not just AMOLED.
+  static LiquidGlassStyle capsule({double radius = 34, bool dark = false}) =>
       LiquidGlassStyle(
         shape: LiquidGlassShape.continuousRoundedRectangle(
           cornerRadius: radius,
           borderWidth: 1,
         ),
-        appearance: amoled ? amoledFrostAppearance : frostAppearance,
-        refraction: amoled ? _amoledRefraction : _refraction,
-        adaptivity: amoled ? amoledAdaptive : adaptive,
+        appearance: dark ? amoledFrostAppearance : frostAppearance,
+        refraction: dark ? _amoledRefraction : _refraction,
+        adaptivity: dark ? amoledAdaptive : adaptive,
       );
 
   /// Circles and small buttons (lobes, mini circles): lite frost,
   /// no refraction pass.
-  static LiquidGlassStyle circle({double radius = 24, bool amoled = false}) =>
+  static LiquidGlassStyle circle({double radius = 24, bool dark = false}) =>
       LiquidGlassStyle(
         shape: LiquidGlassShape.continuousRoundedRectangle(
           cornerRadius: radius,
           borderWidth: 1,
         ),
-        appearance: amoled ? amoledFrostAppearance : frostAppearance,
+        appearance: dark ? amoledFrostAppearance : frostAppearance,
         liteGlass: LiquidGlassLitePickup.surface,
-        adaptivity: amoled ? amoledAdaptive : adaptive,
+        adaptivity: dark ? amoledAdaptive : adaptive,
       );
 
   /// View-menu trigger (artists `...`): a 44 px button that must read
@@ -99,14 +100,14 @@ abstract final class ArchGlass {
   /// specular + saturated rim pushed hard at small-surface scale —
   /// wide bevel band, bright tint, deep blur, solid-leaning rim — so
   /// the lens edge separates from paper even with nothing behind it
-  /// to bend. `amoled` swaps the white veil for the dark one so the
-  /// edge separates from #000 instead of hazing it.
+  /// to bend. `dark` swaps the white veil for the dark one so the
+  /// edge separates from dark surfaces instead of hazing them.
   ///
   /// Rigid by design: no flex touch. The flex driver listens on a raw
   /// Listener that never joins the gesture arena, so inside a
   /// scrollable it deforms through scroll drags and fights the
   /// scroll. The tap lives on the outer GestureDetector instead.
-  static LiquidGlassStyle trigger({double radius = 22, bool amoled = false}) =>
+  static LiquidGlassStyle trigger({double radius = 22, bool dark = false}) =>
       LiquidGlassStyle(
         shape: LiquidGlassShape.continuousRoundedRectangle(
           cornerRadius: radius,
@@ -119,13 +120,13 @@ abstract final class ArchGlass {
             lightSpread: 1.0,
           ),
         ),
-        appearance: amoled
+        appearance: dark
             ? _amoledMenuAppearance
             : const LiquidGlassAppearance(
                 color: Color(0xA6FFFFFF),
                 blur: LiquidGlassBlur(sigmaX: 18, sigmaY: 18),
               ),
-        refraction: amoled
+        refraction: dark
             ? _amoledRefraction
             : const LiquidGlassRefraction(
                 refractionType: OpticalRefraction(
@@ -141,18 +142,18 @@ abstract final class ArchGlass {
   /// region, resolves once), so it can afford the heavier look.
   /// Fixed light, no adaptivity sampling: day-mode white always
   /// resolves light, and the ~300ms sampling flip read as flicker
-  /// on every open. `amoled` swaps to the dark veil for true black.
-  static LiquidGlassStyle menu({double radius = 28, bool amoled = false}) =>
+  /// on every open. `dark` swaps to the dark veil for dark schemes.
+  static LiquidGlassStyle menu({double radius = 28, bool dark = false}) =>
       LiquidGlassStyle(
         shape: LiquidGlassShape.continuousRoundedRectangle(
           cornerRadius: radius,
           borderWidth: 1,
         ),
-        appearance: amoled ? _amoledMenuAppearance : const LiquidGlassAppearance(
+        appearance: dark ? _amoledMenuAppearance : const LiquidGlassAppearance(
           color: Color(0x66FFFFFF),
           blur: LiquidGlassBlur(sigmaX: 12, sigmaY: 12),
         ),
-        refraction: amoled
+        refraction: dark
             ? _amoledRefraction
             : const LiquidGlassRefraction(
                 distortion: 0.13,
@@ -168,7 +169,7 @@ abstract final class ArchGlass {
   /// entrance: the band grows with the surface while it bulges out
   /// of its anchor, so refraction never swallows a small frame
   /// mid-animation.
-  static LiquidGlassStyle menuV2({double radius = 28, bool amoled = false}) =>
+  static LiquidGlassStyle menuV2({double radius = 28, bool dark = false}) =>
       LiquidGlassStyle(
         shape: LiquidGlassShape.continuousRoundedRectangle(
           cornerRadius: radius,
@@ -177,13 +178,13 @@ abstract final class ArchGlass {
           borderType:
               const OpticalBorder(borderSaturation: 1.6, lightSpread: 0.7),
         ),
-        appearance: amoled
+        appearance: dark
             ? _amoledMenuAppearance
             : const LiquidGlassAppearance(
                 color: Color(0x66FFFFFF),
                 blur: LiquidGlassBlur(sigmaX: 14, sigmaY: 14),
               ),
-        refraction: amoled
+        refraction: dark
             ? _amoledRefraction
             : const LiquidGlassRefraction(
                 refractionType: OpticalRefraction(
@@ -197,18 +198,18 @@ abstract final class ArchGlass {
   /// Sheets: SpotiFLAC-mornye grammar in our skin (MIT): white
   /// veil ~0.46, tight blur, strong rim bend. Frost reads dirty
   /// over busy art; the veil + bend carry readability instead.
-  /// `amoled` swaps the white veil for the dark one.
-  static LiquidGlassStyle sheet({double radius = 28, bool amoled = false}) =>
+  /// `dark` swaps the white veil for the dark one.
+  static LiquidGlassStyle sheet({double radius = 28, bool dark = false}) =>
       LiquidGlassStyle(
         shape: LiquidGlassShape.continuousRoundedRectangle(
           cornerRadius: radius,
           borderWidth: 1,
         ),
-        appearance: amoled ? _amoledSheetAppearance : const LiquidGlassAppearance(
+        appearance: dark ? _amoledSheetAppearance : const LiquidGlassAppearance(
           color: Color(0x75FFFFFF),
           blur: LiquidGlassBlur(sigmaX: 3, sigmaY: 3),
         ),
-        refraction: amoled
+        refraction: dark
             ? _amoledRefraction
             : const LiquidGlassRefraction(
                 distortion: 0.16,
@@ -221,19 +222,19 @@ abstract final class ArchGlass {
   /// infinitesimally (no blend step, nowhere for a flash to live).
   /// Refraction stays fixed - only blur moves, so the rim can't
   /// swim. Rebuilt per tick during the ramp only; static after.
-  static LiquidGlassStyle menuWithSigma(double sigma, {bool amoled = false}) =>
+  static LiquidGlassStyle menuWithSigma(double sigma, {bool dark = false}) =>
       LiquidGlassStyle(
         shape: const LiquidGlassShape.continuousRoundedRectangle(
           cornerRadius: 28,
           borderWidth: 1,
         ),
         appearance: LiquidGlassAppearance(
-          color: amoled
+          color: dark
               ? const Color(0xCC1C1C1E)
               : const Color(0x66FFFFFF),
           blur: LiquidGlassBlur(sigmaX: sigma, sigmaY: sigma),
         ),
-        refraction: amoled
+        refraction: dark
             ? _amoledRefraction
             : const LiquidGlassRefraction(
                 distortion: 0.13,
@@ -247,17 +248,17 @@ abstract final class ArchGlass {
   /// cover's own first frame was the visible artifact (white
   /// border parked while blur compiled). If a swap flash ever
   /// shows, it reproduces in one tap and reverts in one line.
-  static LiquidGlassStyle menuMorphed(double p, {bool amoled = false}) {
+  static LiquidGlassStyle menuMorphed(double p, {bool dark = false}) {
     return LiquidGlassStyle(
       shape: const LiquidGlassShape.continuousRoundedRectangle(
         cornerRadius: 28,
         borderWidth: 1,
       ),
       appearance: LiquidGlassAppearance(
-        color: amoled ? const Color(0xCC1C1C1E) : const Color(0x66FFFFFF),
+        color: dark ? const Color(0xCC1C1C1E) : const Color(0x66FFFFFF),
         blur: const LiquidGlassBlur(sigmaX: 12, sigmaY: 12),
       ),
-      refraction: amoled
+      refraction: dark
           ? _amoledRefraction
           : const LiquidGlassRefraction(distortion: 0.13, distortionWidth: 14),
     );
@@ -269,7 +270,7 @@ abstract final class ArchGlass {
   /// rim - but owned by the live entrance, not the parked experiment.
   /// The morph thickens blur/refraction itself while the glass grows,
   /// so this authors the rested state only.
-  static LiquidGlassStyle menuMorph({double radius = 28, bool amoled = false}) =>
+  static LiquidGlassStyle menuMorph({double radius = 28, bool dark = false}) =>
       LiquidGlassStyle(
         shape: LiquidGlassShape.continuousRoundedRectangle(
           cornerRadius: radius,
@@ -278,13 +279,13 @@ abstract final class ArchGlass {
           borderType:
               const OpticalBorder(borderSaturation: 1.6, lightSpread: 0.7),
         ),
-        appearance: amoled
+        appearance: dark
             ? _amoledMenuAppearance
             : const LiquidGlassAppearance(
                 color: Color(0x66FFFFFF),
                 blur: LiquidGlassBlur(sigmaX: 14, sigmaY: 14),
               ),
-        refraction: amoled
+        refraction: dark
             ? _amoledRefraction
             : const LiquidGlassRefraction(
                 refractionType: OpticalRefraction(

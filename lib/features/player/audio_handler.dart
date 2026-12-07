@@ -14,6 +14,7 @@ import '../../core/art_scale.dart';
 import '../../core/log.dart';
 import '../../core/models.dart';
 import '../automix/automix_engine.dart';
+import 'play_source.dart';
 import '../automix/harmonic_order.dart' as ho;
 import '../automix/baked_blend.dart';
 import '../automix/crossfade.dart';
@@ -195,6 +196,10 @@ class ArchAudioHandler extends BaseAudioHandler {
   Timer? _mixTick;
   int _mixIndex = 0;
   bool _mixFiring = false;
+  /// A manual skip is between its fade and its engine re-entry. The
+  /// tick must not fire a mix into that gap: it would advance
+  /// _mixIndex under the skip's feet and land the wrong song.
+  bool _skipping = false;
   StreamSubscription<PlaybackEvent>? _mixEvents;
 
   /// Bumped on every engine enter/teardown. A start that finishes after
@@ -495,8 +500,15 @@ class ArchAudioHandler extends BaseAudioHandler {
               final foregrounded =
                   WidgetsBinding.instance.lifecycleState ==
                   AppLifecycleState.resumed;
-              if (foregrounded && !_player.playing) {
-                await _player.play();
+              final audible = _engine?.playing ?? _player.playing;
+              if (foregrounded && !audible) {
+                // Focus was revoked: ask for it again before resuming.
+                // Engine players never request it themselves, so
+                // without this the resume plays into a dead session.
+                try {
+                  await session.setActive(true);
+                } catch (_) {}
+                await play();
                 ArchLog.i('player', 'resumed after interruption');
               } else if (!foregrounded) {
                 ArchLog.i(
@@ -513,9 +525,13 @@ class ArchAudioHandler extends BaseAudioHandler {
             ArchLog.i('player', 'ducking under transient');
             return;
           }
-          if (_player.playing) {
+          // The engine owns transport when automix is on: the playlist
+          // player is parked there, so testing it alone left every
+          // automix interruption unhandled — audio kept running under
+          // the takeover, then came back silent.
+          if (_engine?.playing ?? _player.playing) {
             _pausedForInterruption = true;
-            await _player.pause();
+            await pause();
           }
         } catch (err) {
           ArchLog.w('player', 'interruption handling failed: $err');
@@ -524,7 +540,7 @@ class ArchAudioHandler extends BaseAudioHandler {
       session.becomingNoisyEventStream.listen((_) async {
         ArchLog.i('player', 'becoming noisy (output lost)');
         try {
-          if (_player.playing) await _player.pause();
+          if (_engine?.playing ?? _player.playing) await pause();
         } catch (err) {
           ArchLog.w('player', 'noisy-pause failed: $err');
         }
@@ -607,6 +623,17 @@ class ArchAudioHandler extends BaseAudioHandler {
     final i = _harmonicBatch.first;
     if (i < 0 || i >= _songs.length) return null;
     return i;
+  }
+
+  /// Entering [index] advances a pinned walk: the head is consumed and
+  /// the rest of the order survives, so a manual skip follows the same
+  /// harmonic path auto-advance would. Any other anchor rebuilds.
+  void _advanceHarmonicTo(int index) {
+    if (_harmonicBatch.isNotEmpty && _harmonicBatch.first == index) {
+      _harmonicBatch.removeAt(0);
+    } else {
+      _harmonicBatch.clear();
+    }
   }
 
   void _harmonicConsume(int index) {
@@ -758,10 +785,11 @@ class ArchAudioHandler extends BaseAudioHandler {
   /// Shuffled tap: sources always land in true order; the engine owns
   /// the permutation and the start is a random index. One sequential
   /// path — no Dart pre-shuffle, no concurrent toggle race.
-  Future<void> playShuffled(List<Song> ordered) async {
+  Future<void> playShuffled(List<Song> ordered, {PlaySource? source}) async {
     if (ordered.isEmpty) return;
     final start = Random().nextInt(ordered.length);
-    await playSong(ordered[start], ordered, shuffleAfterLoad: true);
+    await playSong(ordered[start], ordered,
+        shuffleAfterLoad: true, source: source);
   }
 
   Future<void> setQueueSongs(List<Song> songs, {int startIndex = 0}) async {
@@ -785,6 +813,7 @@ class ArchAudioHandler extends BaseAudioHandler {
     Song song,
     List<Song> context, {
     bool shuffleAfterLoad = false,
+    PlaySource? source,
   }) async {
     // Automix: a tap hands transport back to the playlist long enough
     // to rebuild the queue, then the engine takes over at the new
@@ -804,7 +833,8 @@ class ArchAudioHandler extends BaseAudioHandler {
       await _teardownEngine(resume: false);
     }
     try {
-      await _playSongImpl(song, context, shuffleAfterLoad: shuffleAfterLoad);
+      await _playSongImpl(song, context,
+          shuffleAfterLoad: shuffleAfterLoad, source: source);
     } finally {
       if (wasEngine && _automixOn && _songs.isNotEmpty) {
         final idx = (_player.currentIndex ?? 0).clamp(0, _songs.length - 1);
@@ -817,6 +847,7 @@ class ArchAudioHandler extends BaseAudioHandler {
     Song song,
     List<Song> context, {
     bool shuffleAfterLoad = false,
+    PlaySource? source,
   }) async {
     final now = DateTime.now();
     if (now.difference(_lastTap).inMilliseconds < 400) {
@@ -824,6 +855,8 @@ class ArchAudioHandler extends BaseAudioHandler {
       return;
     }
     _lastTap = now;
+    // The tap is real: this is the context the player will name.
+    PlaySources.set(source);
     // Newest tap wins: an in-flight older call bails at its next
     // checkpoint instead of landing late and reading as an auto-skip.
     final gen = ++_playGen;
@@ -1214,6 +1247,7 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
     _busy = true;
     try {
       ArchLog.i('player', 'preview title=$title');
+      PlaySources.set(null);
       final item = MediaItem(
         id: uri.toString(),
         title: title,
@@ -1268,13 +1302,25 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
   /// A no-op when already at full gain.
   Future<void> play() async {
     final engine = _engine;
+    ArchLog.i('player', 'play: vol=${_vol.toStringAsFixed(2)} engine=${engine != null}');
     if (engine != null) {
       await engine.resumeAt(_vol);
     } else {
       await _applyVolume(_vol);
-      await _player.play();
+      // Fire-and-poll: an unbounded await on play() is the silent-resume
+      // bug. The platform starts audio without completing the response,
+      // the await never returns, and _fadeIn never runs — transport
+      // playing, gain still 0 from the pause fade.
+      try {
+        await _playReady();
+      } on TimeoutException {
+        ArchLog.w('player', 'play unconfirmed - fading in anyway');
+      }
     }
+    // Always runs, even when the transport response never came: the
+    // gain must be whole again or the app sits silent while "playing".
     await _fadeIn();
+    ArchLog.i('player', 'play done: vol=${_vol.toStringAsFixed(2)}');
   }
 
   /// Turn automix on/off. On: the engine takes over transport at the
@@ -1344,9 +1390,10 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
     final engine = AutomixEngine();
     _engine = engine;
     _mixIndex = index;
-    // New transport anchor: drop the old batch, remember the track
-    // (anti-repeat), refill + prefetch below.
-    _harmonicBatch.clear();
+    // Pin the walk: entering the batch head advances the harmonic
+    // order instead of rebuilding it, so a manual skip follows the
+    // same path auto-advance would. Any other anchor starts fresh.
+    _advanceHarmonicTo(index);
     if (index >= 0 && index < _songs.length) {
       _harmonicRecentIds.add(_songs[index].id);
       while (_harmonicRecentIds.length > _recentWindow) {
@@ -1364,6 +1411,9 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
     try {
       await _meta?.warmMusical();
     } catch (_) {}
+    // Tag reads for the harmonic walk happen off-main, in one isolate
+    // warm, so the mix tick never does file I/O (the enable freeze).
+    unawaited(_meta?.warmTags([for (final s in _songs) s.path]));
     final ok = await engine.start(song.uri, at: at);
     if (gen != _mixGen) {
       // Superseded while loading: drop it, never arm a zombie.
@@ -1399,11 +1449,10 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
     );
     _publishEngineState();
     ArchLog.i('automix', 'armed idx=$index at=${at.inSeconds}s');
-    // Fresh transport, fresh harmonic batch from the new position.
-    // Always republish: a tap can land on an unanalyzed track whose
-    // batch refills empty, and without this the Up Next list keeps
-    // showing the pre-tap order while the new song plays.
-    _harmonicBatch.clear();
+    // Republish even when the batch refilled empty (a tap can land on
+    // an unanalyzed track): otherwise Up Next keeps showing the
+    // pre-tap order while the new song plays. The batch itself was
+    // already advanced/pinned above, never rebuilt here.
     _ensureHarmonicBatch();
     _republishOrder();
     // Pre-analysis runs ahead of the needle from here: the next two
@@ -1466,6 +1515,7 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
     if (engine == null) return _mixWhy('no engine');
     if (!_automixOn) return _mixWhy('automix off');
     if (_mixFiring) return _mixWhy('already firing');
+    if (_skipping) return _mixWhy('skipping');
     if (engine.isCrossfading) return _mixWhy('crossfading');
     if (engine.liveBlending) return _mixWhy('blending');
     // A track that already ran out still needs the next one: treat
@@ -1954,13 +2004,39 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
   /// Pause with a fade-out: hard stops read as glitches next to
   /// blended transitions. Skips the ramp when already silent.
   Future<void> pause() async {
-    final playing = _engine?.playing ?? _player.playing;
-    if (playing) await _rampTo(0.0, _pauseFade);
-    if (_engine != null) {
-      await _engine!.pause();
-    } else {
-      await _player.pause();
+    final engine = _engine;
+    final playing = engine?.playing ?? _player.playing;
+    ArchLog.i('player', 'pause: vol=${_vol.toStringAsFixed(2)} engine=${engine != null}');
+    // Bounded like every other transport wait: a stuck gain write must
+    // degrade to a hard pause, never leave the fade half-written.
+    if (playing) {
+      try {
+        await _rampTo(0.0, _pauseFade)
+            .timeout(_pauseFade + const Duration(seconds: 1));
+      } catch (_) {
+        await _setVolume(0.0);
+      }
     }
+    if (engine != null) {
+      await engine.pause();
+    } else {
+      await _pauseReady();
+    }
+    ArchLog.i('player', 'paused: vol=${_vol.toStringAsFixed(2)}');
+  }
+
+  /// Fire-and-poll pause: the same platform that eats play() responses
+  /// eats pause() ones (see [_playReady]). An unbounded await here
+  /// stranded the app mid-fade with the transport still running.
+  Future<void> _pauseReady() async {
+    try {
+      unawaited(_player.pause().catchError((_) {}));
+    } catch (_) {}
+    for (var i = 0; i < 50; i++) {
+      if (!_player.playing) return;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    ArchLog.w('player', 'pause unconfirmed after 5s');
   }
 
   @override
@@ -1976,45 +2052,54 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
     // Automix: skipping restarts the engine at the neighbour. The
     // engine's own index is the truth here, not the parked playlist.
     if (_engine != null) {
-      // Refill first: a tap right after another tap can land while
-      // the batch is still cleared, and a silent no-op reads broken.
-      _ensureHarmonicBatch();
-      // History first, queue slots second: prev returns what was just
-      // heard (not the queue slot behind the harmonic jump), and next
-      // after a prev restores the redo branch instead of re-picking.
-      final curId = (_mixIndex >= 0 && _mixIndex < _songs.length)
-          ? _songs[_mixIndex].id
-          : null;
-      int? target;
-      var viaHistory = false;
-      if (curId != null) {
-        target = dir < 0
-            ? _historyStepBack(curId)
-            : _historyStepForward(curId);
-        viaHistory = target != null;
-      }
-      target ??= _mixNeighborIndex(dir > 0 ? 1 : -1);
-      if (target == null) return;
-      if (!viaHistory && curId != null) {
-        final tid = (target >= 0 && target < _songs.length)
-            ? _songs[target].id
-            : null;
-        if (tid != null) _historyAdvance(curId, tid);
-      }
-      ArchLog.i('automix', 'skip fade-out, then jump');
-      // Bounded like the tap path: a stuck gain write degrades to a
-      // cut instead of wedging the skip.
+      // The tick must not fire a mix between the fade and the
+      // re-entry: it would advance _mixIndex under this skip's feet.
+      _skipping = true;
       try {
-        await _rampTo(0.0, _tapFadeOut).timeout(const Duration(seconds: 2));
-      } catch (e) {
-        ArchLog.w('automix', 'skip fade-out slow: $e');
+        // Refill first: a tap right after another tap can land while
+        // the batch is still cleared, and a silent no-op reads broken.
+        _ensureHarmonicBatch();
+        // History first, queue slots second: prev returns what was
+        // just heard (not the queue slot behind the harmonic jump),
+        // and next after a prev restores the redo branch instead of
+        // re-picking.
+        final curId = (_mixIndex >= 0 && _mixIndex < _songs.length)
+            ? _songs[_mixIndex].id
+            : null;
+        int? target;
+        var viaHistory = false;
+        if (curId != null) {
+          target = dir < 0
+              ? _historyStepBack(curId)
+              : _historyStepForward(curId);
+          viaHistory = target != null;
+        }
+        target ??= _mixNeighborIndex(dir > 0 ? 1 : -1);
+        if (target == null) return;
+        if (!viaHistory && curId != null) {
+          final tid = (target >= 0 && target < _songs.length)
+              ? _songs[target].id
+              : null;
+          if (tid != null) _historyAdvance(curId, tid);
+        }
+        ArchLog.i('automix', 'skip fade-out, then jump');
+        // Bounded like the tap path: a stuck gain write degrades to a
+        // cut instead of wedging the skip.
+        try {
+          await _rampTo(0.0, _tapFadeOut)
+              .timeout(const Duration(seconds: 2));
+        } catch (e) {
+          ArchLog.w('automix', 'skip fade-out slow: $e');
+        }
+        ArchLog.i(
+          'automix',
+          'skip ${dir > 0 ? 'next' : 'prev'} -> $target'
+          '${viaHistory ? ' (history)' : ''}',
+        );
+        await _enterEngineAt(target);
+      } finally {
+        _skipping = false;
       }
-      ArchLog.i(
-        'automix',
-        'skip ${dir > 0 ? 'next' : 'prev'} -> $target'
-        '${viaHistory ? ' (history)' : ''}',
-      );
-      await _enterEngineAt(target);
       return;
     }
     final n = _songs.length;
@@ -2279,6 +2364,7 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
     _songs = [];
     _emitQueue([]);
     mediaItem.value = null;
+    PlaySources.set(null);
     cancelSleep();
     ArchLog.i('player', 'queue cleared');
   }

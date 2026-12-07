@@ -22,6 +22,7 @@ import 'playlists_providers.dart';
 import 'song_row.dart' show FileArtImage;
 import 'song_select.dart';
 import 'songs_page.dart';
+import '../player/play_source.dart';
 
 class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({super.key});
@@ -91,7 +92,7 @@ class _LibraryBody extends ConsumerWidget {
     }
     HapticFeedback.selectionClick();
     final handler = ref.read(audioHandlerProvider);
-    await playAndOpen(ref, context, () => handler.playSong(song, recent));
+    await playAndOpen(ref, context, () => handler.playSong(song, recent, source: PlaySource.recent));
   }
 
   void _holdRecent(Song song) {

@@ -144,6 +144,20 @@ pub fn needle_ext_call(
     crate::ext::call(handle, &entry, &args_json, timeout)
 }
 
+/// Lightweight audio probe for analysis jobs (header-only, no
+/// decode): duration, sample rate, channels, container, codec,
+/// size, estimated bitrate. Returns JSON, never throws.
+pub fn needle_audio_probe(path: String) -> String {
+    crate::probe::probe_file(&path)
+}
+
+/// Batch acoustic fingerprints for analysis jobs: one bridge
+/// call for N files, per-row envelopes (see
+/// fingerprint::fingerprint_many). Returns JSON, never throws.
+pub fn needle_fingerprint_batch(paths_json: String) -> String {
+    crate::fingerprint::fingerprint_many(&paths_json)
+}
+
 /// Self-test: proves the sandbox round-trips, reports JS errors as
 /// data, and enforces timeouts. Called once at startup in debug;
 /// the envelope is logged, never trusted blindly.

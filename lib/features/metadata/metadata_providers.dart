@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/log.dart';
 import '../../core/models.dart';
+import '../discogs/discogs_service.dart';
 import '../library/data/tag_fields.dart';
 import '../library/library_providers.dart';
 import '../lyrics/tag_lyrics.dart';
@@ -60,15 +61,38 @@ final artistMetaProvider = FutureProvider.family<ArtistMeta, String>((
 final artistPicProvider = FutureProvider.family<String?, String>((
   ref,
   artistName,
-) {
-  return ref.watch(metadataServiceProvider).picFor(artistName);
+) async {
+  final pic = await ref.watch(metadataServiceProvider).picFor(artistName);
+  if (pic != null && pic.isNotEmpty) return pic;
+  // Discogs last: its artist portraits are often the only real
+  // photo of a niche act. Dark when no token is configured.
+  return (await Discogs.artist(artistName))?.imageUrl;
 });
 
 final artistBioProvider = FutureProvider.family<String?, String>((
   ref,
   artistName,
-) {
-  return ref.watch(metadataServiceProvider).bioFor(artistName);
+) async {
+  final bio = await ref.watch(metadataServiceProvider).bioFor(artistName);
+  if (bio != null && bio.trim().isNotEmpty) return bio;
+  // Last.fm drew a blank: Discogs profiles are written by
+  // contributors and cover a lot of ground the wikis miss.
+  final d = await Discogs.artist(artistName);
+  return (d?.profile.isNotEmpty ?? false) ? d!.profile : null;
+});
+
+/// Discogs release facts for the album page: genres, styles, label,
+/// catalogue number, pressing format. Null when tokenless or unknown.
+final discogsReleaseProvider = FutureProvider.autoDispose
+    .family<DiscogsRelease?, ({String artist, String album, String title})>(
+        (ref, key) {
+  return Discogs.release(key.artist, key.album, title: key.title);
+});
+
+/// Discogs label art + profile, keyed by label name.
+final discogsLabelProvider =
+    FutureProvider.autoDispose.family<DiscogsLabel?, String>((ref, name) {
+  return Discogs.label(name);
 });
 
 final artistReleasesProvider =

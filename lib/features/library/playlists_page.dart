@@ -89,7 +89,7 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
                         const Spacer(),
                         LiquidGlassLens(
                           style: ArchGlass.capsule(
-                              radius: 24, amoled: isAmoledScheme(context)),
+                              radius: 24, dark: isDarkGlass(context)),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -214,7 +214,7 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         child: LiquidGlassLens(
           style:
-              ArchGlass.sheet(radius: 28, amoled: isAmoledScheme(context)),
+              ArchGlass.sheet(radius: 28, dark: isDarkGlass(context)),
           child: SafeArea(
             top: false,
             child: Padding(

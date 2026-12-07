@@ -13,6 +13,7 @@ import 'album_card.dart';
 import 'library_chrome.dart';
 import 'library_controls.dart';
 import 'library_providers.dart';
+import '../player/play_source.dart';
 
 enum _AlbumOrder { title, artist, year }
 
@@ -63,7 +64,7 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage> {
     if (queue.isEmpty) return;
     HapticFeedback.mediumImpact();
     final handler = ref.read(audioHandlerProvider);
-    await playAndOpen(ref, context, () => handler.playSong(queue.first, queue));
+    await playAndOpen(ref, context, () => handler.playSong(queue.first, queue, source: PlaySource.library));
   }
 
   Future<void> _shuffleAll(List<Album> albums) async {

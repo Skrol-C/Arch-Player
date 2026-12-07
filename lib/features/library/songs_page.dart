@@ -18,6 +18,7 @@ import 'library_providers.dart';
 import 'playlists_providers.dart';
 import 'song_row.dart';
 import 'song_select.dart';
+import '../player/play_source.dart';
 
 /// Songs index (WA0009 grammar): back, sort capsule + `...`, search,
 /// Play / Shuffle, then every track as a row (with its own `...`) or
@@ -69,14 +70,14 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     if (songs.isEmpty) return;
     HapticFeedback.mediumImpact();
     final handler = ref.read(audioHandlerProvider);
-    await playAndOpen(ref, context, () => handler.playSong(songs.first, songs));
+    await playAndOpen(ref, context, () => handler.playSong(songs.first, songs, source: PlaySource.library));
   }
 
   Future<void> _shuffleAll(List<Song> songs) async {
     if (songs.isEmpty) return;
     HapticFeedback.mediumImpact();
     final handler = ref.read(audioHandlerProvider);
-    await playAndOpen(ref, context, () => handler.playShuffled(songs));
+    await playAndOpen(ref, context, () => handler.playShuffled(songs, source: PlaySource.library));
   }
 
   Future<void> _pickSort() async {
@@ -317,7 +318,7 @@ Future<void> _tapToPlay(
   List<Song> queue,
 ) async {
   final handler = ref.read(audioHandlerProvider);
-  await playAndOpen(ref, context, () => handler.playSong(song, queue));
+  await playAndOpen(ref, context, () => handler.playSong(song, queue, source: PlaySource.library));
 }
 
 class _SongList extends ConsumerWidget {

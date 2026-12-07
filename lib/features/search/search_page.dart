@@ -17,6 +17,7 @@ import '../../core/theme.dart';
 import '../library/artist_page.dart';
 import '../library/library_providers.dart';
 import '../library/album_page.dart' show AlbumPage;
+import '../library/playlist_page.dart' show PlaylistPage;
 import '../needle/calling.dart';
 import '../needle/extension.dart';
 import '../needle/extensions.dart';
@@ -24,6 +25,8 @@ import '../needle/needle_store.dart';
 import '../needle/preview_play.dart';
 import '../needle/download_sheet.dart';
 import '../needle/fly_to_needle.dart';
+import 'recent_deck.dart';
+import 'recent_searches.dart';
 import '../player/player_providers.dart';
 import '../player/play_guarded.dart';
 import '../needle/sandbox.dart';
@@ -32,6 +35,7 @@ import '../song/song_page.dart';
 import 'provider_marks.dart';
 import 'router.dart';
 import 'search_providers.dart';
+import '../player/play_source.dart';
 
 /// Search destination: finds and triggers, never manages.
 /// Frost-capsule bar (picker prefix, X suffix), icon pills, results
@@ -162,7 +166,38 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+    _recordSearch(q);
     unawaited(_probePreview());
+  }
+
+  /// Remember what was asked for, and what it looked like: the top hit
+  /// gives the card its face, its kind and its one-line note. No hit, no
+  /// picture - the card falls back to its type mark rather than borrow
+  /// something unrelated.
+  void _recordSearch(String q) {
+    final top = _hits.isEmpty ? null : _hits.first;
+    final note = top == null
+        ? ''
+        : [top.artists, top.album].where((s) => s.isNotEmpty).join(' · ');
+    unawaited(ref.read(recentSearchesProvider.notifier).add(RecentSearch(
+      query: q,
+      filter: ref.read(searchFilterProvider).name,
+      art: top?.art ?? '',
+      kind: top?.kind ?? '',
+      note: note,
+    )));
+  }
+
+  /// A deck card runs the same search it remembers, under the filter it
+  /// was filed with.
+  void _runRecent(RecentSearch entry) {
+    _controller.text = entry.query;
+    final filter = SearchFilter.values.firstWhere(
+      (f) => f.name == entry.filter,
+      orElse: () => SearchFilter.all,
+    );
+    ref.read(searchFilterProvider.notifier).state = filter;
+    _search();
   }
 
   Future<void> _searchUrl(String q) async {
@@ -672,6 +707,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       );
     }
     if (_hits.isEmpty && _direct == null) {
+      final recent = ref.watch(recentSearchesProvider);
+      final showRecent = recent.isNotEmpty && _controller.text.trim().isEmpty;
       return ListView(
         padding: const EdgeInsets.fromLTRB(24, 24, 24, 48),
         children: [
@@ -693,6 +730,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
                 height: 1.5),
           ),
+          if (showRecent) ...[
+            const SizedBox(height: 22),
+            RecentDeck(onRun: _runRecent),
+          ],
         ],
       );
     }
@@ -1202,6 +1243,8 @@ class _RowState extends ConsumerState<_Row> {
     // Search pulls go through the download sheet (provider +
     // quality choice); the queue, router, and hub retry live
     // downstream. Verify grants complete from the hub row.
+    // Track-only: a collection's title is not a recording.
+    if (widget.hit.kind != 'track') return;
     if (_pulling || _done) return;
     setState(() => _pulling = true);
     HapticFeedback.selectionClick();
@@ -1234,6 +1277,36 @@ class _RowState extends ConsumerState<_Row> {
     }
   }
 
+  String _providerName(String pid) {
+    for (final p in ref.read(installedExtensionsProvider)) {
+      if (p.id == pid) return p.displayName;
+    }
+    return pid.isEmpty ? 'provider' : pid;
+  }
+
+  Future<void> _openPlaylist() async {
+    final hit = widget.hit;
+    if (hit.id.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Nothing playable in ${hit.name}')),
+        );
+      }
+      return;
+    }
+    HapticFeedback.selectionClick();
+    PlaylistPage.open(
+      context,
+      providerId: hit.providerId,
+      providerName: _providerName(hit.providerId),
+      id: hit.id,
+      name: hit.name,
+      art: hit.art,
+      kind: 'playlist',
+      artist: hit.artists,
+    );
+  }
+
   Future<void> _onTap() async {
     final hit = widget.hit;
     if (hit.kind == 'artist') {
@@ -1242,7 +1315,13 @@ class _RowState extends ConsumerState<_Row> {
       }
       return;
     }
-    if (hit.kind == 'album' || hit.kind == 'playlist') {
+    // Remote playlists open as a full page (art, creator, owned
+    // chips, per-row preview/pull) — never inline.
+    if (hit.kind == 'playlist') {
+      await _openPlaylist();
+      return;
+    }
+    if (hit.kind == 'album') {
       setState(() => _expanded = !_expanded);
       HapticFeedback.selectionClick();
       return;
@@ -1262,7 +1341,7 @@ class _RowState extends ConsumerState<_Row> {
       await playAndOpen(
         ref,
         context,
-        () => handler.playSong(owned, [owned]),
+        () => handler.playSong(owned, [owned], source: PlaySource.search),
       );
       if (mounted) setState(() => _resolving = false);
       return;
@@ -1431,7 +1510,7 @@ class _RowState extends ConsumerState<_Row> {
             onTap: _onTap,
           ),
         ),
-        if (_expanded && (hit.kind == 'album' || hit.kind == 'playlist'))
+        if (_expanded && hit.kind == 'album')
           _CollectionTracks(
             hit: hit,
             downloaders: widget.downloaders,
@@ -1476,9 +1555,9 @@ class _RowState extends ConsumerState<_Row> {
   Future<void> _openMenu(BuildContext btnContext) async {
     final hit = widget.hit;
     // Song page opens for tracks: owned resolves to the library
-    // song, remote carries provider facts and adapts. Albums and
-    // playlists expand inline instead - their titles must never
-    // false-match a same-named song.
+    // song, remote carries provider facts and adapts. Albums expand
+    // inline instead - their titles must never false-match a
+    // same-named song. Playlists open as a full page by id.
     final isTrack = hit.kind == 'track';
     final isAlbum = hit.kind == 'album';
     final owned = isTrack
@@ -1534,12 +1613,23 @@ class _RowState extends ConsumerState<_Row> {
               subtitle: hit.name,
               value: 'album',
             ),
-          MenuAction(
-            icon: CupertinoIcons.cloud_download,
-            label: 'Download',
-            subtitle: hit.artists.isNotEmpty ? hit.artists : null,
-            value: 'pull',
-          ),
+          if (hit.kind == 'playlist')
+            MenuAction(
+              icon: Icons.queue_music_rounded,
+              label: 'Open playlist',
+              subtitle: hit.name,
+              value: 'playlist',
+            ),
+          // Track-only: an album or playlist hit is a collection,
+          // not a recording. Queuing its title as one job would file
+          // an album name as a song (and pull the wrong thing).
+          if (isTrack)
+            MenuAction(
+              icon: CupertinoIcons.cloud_download,
+              label: 'Download',
+              subtitle: hit.artists.isNotEmpty ? hit.artists : null,
+              value: 'pull',
+            ),
           const MenuAction(
             icon: CupertinoIcons.person,
             label: 'View artist',
@@ -1562,6 +1652,8 @@ class _RowState extends ConsumerState<_Row> {
       Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => AlbumPage(album: album)),
       );
+    } else if (value == 'playlist' && hit.kind == 'playlist') {
+      await _openPlaylist();
     } else if (value == 'pull') {
       _pull();
     } else if (value == 'artist') {
@@ -1572,8 +1664,9 @@ class _RowState extends ConsumerState<_Row> {
   }
 }
 
-/// Inline album/playlist track list via the metadata provider's
-/// getAlbum/getPlaylist entry. Explicit loading/error/empty/data.
+/// Inline album track list via the metadata provider's getAlbum
+/// entry. Playlists open as a full page instead. Explicit
+/// loading/error/empty/data.
 class _CollectionTracks extends ConsumerStatefulWidget {
   final _Hit hit;
   final List<InstalledExtension> downloaders;

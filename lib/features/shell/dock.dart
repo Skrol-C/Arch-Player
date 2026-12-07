@@ -9,7 +9,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 
-import '../../core/app_prefs.dart';
 import '../../core/glass.dart';
 import '../../core/log.dart';
 import '../../core/motion.dart';
@@ -46,7 +45,11 @@ Timer? _destPulseTimer;
 /// Twelve 60ms ticks, 1 -> 0. A re-fired switch restarts the ramp.
 void _fireDestPulse(WidgetRef ref) {
   _destPulseTimer?.cancel();
-  ref.read(destPulseProvider.notifier).state = 1.0;
+  // The timer outlives the widget that fired it (hot reload, route
+  // changes). Hold the provider's notifier, never the WidgetRef: a
+  // disposed ref read here crashed with _assertNotDisposed.
+  final notifier = ref.read(destPulseProvider.notifier);
+  notifier.state = 1.0;
   var step = 0;
   _destPulseTimer =
       Timer.periodic(const Duration(milliseconds: 60), (timer) {
@@ -54,9 +57,9 @@ void _fireDestPulse(WidgetRef ref) {
     final v = 1.0 - step / 12;
     if (v <= 0) {
       timer.cancel();
-      ref.read(destPulseProvider.notifier).state = 0.0;
+      notifier.state = 0.0;
     } else {
-      ref.read(destPulseProvider.notifier).state = v;
+      notifier.state = v;
     }
   });
 }
@@ -340,13 +343,14 @@ class NowPlayingDock extends ConsumerWidget {
   /// The pill's exact material, shared verbatim: the goo union paints
   /// with this, so the parked pill reads identical in and out of the
   /// melt. Members opt out of adaptivity (the group owns the one
-  /// verdict); only shapes and layout flow in. `amoled` swaps the
-  /// white veil for the dark one so the lens parts from #000.
-  static LiquidGlassStyle pillGlassStyle({bool amoled = false}) =>
+  /// verdict); only shapes and layout flow in. `dark` swaps the
+  /// white veil for the dark one so the lens parts from dark
+  /// surfaces instead of hazing them.
+  static LiquidGlassStyle pillGlassStyle({bool dark = false}) =>
       LiquidGlassTabBar.defaultStyle.copyWith(
         appearance:
-            amoled ? ArchGlass.amoledFrostAppearance : ArchGlass.frostAppearance,
-        adaptivity: amoled ? ArchGlass.amoledAdaptive : ArchGlass.adaptive,
+            dark ? ArchGlass.amoledFrostAppearance : ArchGlass.frostAppearance,
+        adaptivity: dark ? ArchGlass.amoledAdaptive : ArchGlass.adaptive,
       );
 
   static double tabLabelSize(BuildContext context) {
@@ -360,7 +364,7 @@ class NowPlayingDock extends ConsumerWidget {
     final miniVisible = ref.watch(miniVisibleProvider);
     final collapsed = ref.watch(pillCollapsedProvider);
     final goo = ref.watch(pillGooProvider);
-    final amoled = ref.watch(appThemeModeProvider) == AppThemeMode.amoled;
+    final dark = isDarkGlass(context);
     final energy = ref.watch(gooEnergyProvider);
     final pulse = ref.watch(destPulseProvider);
     ref.listen(destinationProvider, (prev, next) {
@@ -453,7 +457,7 @@ class NowPlayingDock extends ConsumerWidget {
                                 ),
                               ) +
                           12.0 * math.sin(t.clamp(0.0, 1.0) * math.pi),
-                      style: NowPlayingDock.pillGlassStyle(amoled: amoled),
+                      style: NowPlayingDock.pillGlassStyle(dark: dark),
                       child: Stack(
                         children: [
                           Positioned(
@@ -676,7 +680,7 @@ class _FullPillState extends ConsumerState<_FullPill>
         )
         .length;
     final glow = ref.watch(needleGlowProvider);
-    final amoled = ref.watch(appThemeModeProvider) == AppThemeMode.amoled;
+    final dark = isDarkGlass(context);
     final bar = LiquidGlassTabBar.withImpeller(
       items: [
         for (var i = 0; i < _labels.length; i++)
@@ -690,7 +694,7 @@ class _FullPillState extends ConsumerState<_FullPill>
         selectedColor: archPink,
         // Moryne rule: unselected is white 60% on black, near-black on light.
         unselectedColor:
-            amoled ? Colors.white.withValues(alpha: 0.6) : const Color(0x990B0B0D),
+            dark ? Colors.white.withValues(alpha: 0.6) : const Color(0x990B0B0D),
         iconSize: 22,
         underGlassIconSize: 28,
         labelFontSize: NowPlayingDock.tabLabelSize(context),
@@ -703,12 +707,12 @@ class _FullPillState extends ConsumerState<_FullPill>
         animated: true,
         animationDuration: Duration(milliseconds: 400),
       ),
-      style: NowPlayingDock.pillGlassStyle(amoled: amoled).copyWith(
+      style: NowPlayingDock.pillGlassStyle(dark: dark).copyWith(
         // Blender members can't judge: the group owns the one verdict,
         // a member tint would override it mid-travel.
         adaptivity: goo
             ? LiquidGlassAdaptivity.none
-            : amoled
+            : dark
                 ? ArchGlass.amoledAdaptive
                 : ArchGlass.adaptive,
       ),
@@ -783,7 +787,7 @@ class _SplitTravel extends ConsumerStatefulWidget {
 class _SplitTravelState extends ConsumerState<_SplitTravel> {
   int? _destIndex;
   bool? _miniVisible;
-  bool? _amoled;
+  bool? _dark;
   Widget? _left;
   Widget? _middle;
   Widget? _right;
@@ -791,7 +795,7 @@ class _SplitTravelState extends ConsumerState<_SplitTravel> {
   @override
   Widget build(BuildContext context) {
     final dest = ref.watch(destinationProvider);
-    final amoled = ref.watch(appThemeModeProvider) == AppThemeMode.amoled;
+    final dark = isDarkGlass(context);
     final scheme = Theme.of(context).colorScheme;
     // Identical instances across ticks: the element tree below skips
     // updates entirely until destination or visibility actually change.
@@ -800,7 +804,7 @@ class _SplitTravelState extends ConsumerState<_SplitTravel> {
     if (_left == null ||
         _destIndex != dest.index ||
         _miniVisible != widget.miniVisible ||
-        _amoled != amoled) {
+        _dark != dark) {
       _left = _Lobe(
         icon: _icons[dest.index],
         color: archPink,
@@ -812,7 +816,7 @@ class _SplitTravelState extends ConsumerState<_SplitTravel> {
         icon: CupertinoIcons.search,
         color: dest == Destination.search
             ? archPink
-            : amoled
+            : dark
                 ? scheme.onSurfaceVariant
                 : ink,
         tooltip: 'Search',
@@ -820,7 +824,7 @@ class _SplitTravelState extends ConsumerState<_SplitTravel> {
       );
       _destIndex = dest.index;
       _miniVisible = widget.miniVisible;
-      _amoled = amoled;
+      _dark = dark;
     }
     final t = widget.t;
     if (t < 0.02) return const SizedBox.shrink();
@@ -881,10 +885,9 @@ class _Lobe extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final amoled =
-        Theme.of(context).scaffoldBackgroundColor == amoledBlack;
+    final dark = isDarkGlass(context);
     return LiquidGlassLens(
-      style: ArchGlass.circle(radius: 26, amoled: amoled),
+      style: ArchGlass.circle(radius: 26, dark: dark),
       child: SizedBox(
         width: 52,
         height: 52,
@@ -913,9 +916,9 @@ class _CompactMini extends ConsumerWidget {
     if (song == null) return const SizedBox.shrink();
     final handler = ref.read(audioHandlerProvider);
     final scheme = Theme.of(context).colorScheme;
-    final amoled = scheme.surface == amoledBlack;
+    final dark = isDarkGlass(context);
     return LiquidGlassLens(
-      style: ArchGlass.capsule(radius: 26, amoled: amoled),
+      style: ArchGlass.capsule(radius: 26, dark: dark),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => openPlayer(ref, context),

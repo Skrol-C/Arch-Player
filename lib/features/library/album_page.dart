@@ -17,6 +17,9 @@ import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../metadata/metadata_providers.dart';
 import '../needle/download_sheet.dart' show showDownloadSheet;
+import '../needle/needle_store.dart';
+import '../needle/queue_runner.dart';
+import '../needle/queue_store.dart';
 import '../player/format_marks.dart';
 import '../player/morph_icon.dart';
 import '../player/play_guarded.dart';
@@ -27,31 +30,40 @@ import '../shell/dock.dart';
 import 'add_to_playlist.dart' show showAddToPlaylistSheet;
 import 'data/playlist_store.dart';
 import 'library_providers.dart';
-import 'library_search_page.dart';
+import '../discogs/label_page.dart';
 import 'song_row.dart';
 import 'song_select.dart';
 import 'artist_hub_page.dart';
+import '../player/play_source.dart';
 
 Future<void> _tapToPlay(
   WidgetRef ref,
   BuildContext context,
   Song song,
   List<Song> queue,
+  String albumTitle,
 ) async {
   final handler = ref.read(audioHandlerProvider);
-  await playAndOpen(ref, context, () => handler.playSong(song, queue));
+  await playAndOpen(ref, context,
+      () => handler.playSong(song, queue,
+          source: PlaySource.album(albumTitle)));
 }
 
 class _DisplayTrack {
   final int position;
   final String title;
   final int durationSecs;
+
+  /// The track's own credit from the resolved tracklist; empty when
+  /// the lane carried none. Album artist is the fallback at pull time.
+  final String artist;
   final Song? song;
 
   const _DisplayTrack({
     required this.position,
     required this.title,
     required this.durationSecs,
+    this.artist = '',
     required this.song,
   });
 }
@@ -269,7 +281,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
       _toggleOwned(song);
       return;
     }
-    await _tapToPlay(ref, context, song, queue);
+    await _tapToPlay(ref, context, song, queue, widget.album.title);
   }
 
   List<Song> _orderedOwned(List<_DisplayTrack> display) =>
@@ -377,6 +389,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                 position: t.position,
                 title: t.title,
                 durationSecs: t.durationSecs,
+                artist: t.artist,
                 song: ownedFor(t),
               ),
           ]
@@ -445,6 +458,62 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
             ),
       ];
       await showAddToPlaylistSheet(ref, context, ordered, pending: pending);
+    }
+
+    /// Album download: every track in the tracklist you do not own,
+    /// queued as one batch so Needle and the shade group them under
+    /// the album. Tracks themselves stay ordinary jobs.
+    Future<void> downloadMissing() async {
+      HapticFeedback.selectionClick();
+      final missing = [
+        for (final t in displayTracks)
+          if (t.song == null) t,
+      ];
+      if (missing.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Everything here is already yours.')),
+        );
+        return;
+      }
+      final downloaders = [
+        for (final p in ref.read(installedExtensionsProvider))
+          if (p.enabled && p.roles.contains('download')) p,
+      ];
+      if (downloaders.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No download provider enabled')),
+        );
+        return;
+      }
+      final quality = ref.read(downloadQualityProvider);
+      final queue = ref.read(downloadQueueProvider.notifier);
+      final batchId = queue.newBatchId();
+      final art = hireUrl ?? '';
+      for (final t in missing) {
+        queue.enqueue(
+          title: t.title,
+          // Track's own credit first, album artist last. This is the
+          // same chain the search path uses; empty never invents one.
+          artist: t.artist.trim().isNotEmpty
+              ? t.artist.trim()
+              : album.artist,
+          album: album.title,
+          art: art,
+          batchId: batchId,
+          providers: downloaders,
+          quality: quality,
+          releaseType: facts?.releaseType ?? '',
+        );
+      }
+      runQueue(ProviderScope.containerOf(context, listen: false));
+      ArchLog.i('album',
+          'download missing "${album.title}": ${missing.length} queued');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'Queued ${missing.length} from ${album.title} — watch it in Needle'),
+        ),
+      );
     }
 
     final selecting = _armed;
@@ -524,7 +593,10 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                             HapticFeedback.selectionClick();
                             play(true);
                           },
-                          onAdd: addAll,
+                          onDownload: downloadMissing,
+                          missingCount: displayTracks
+                              .where((t) => t.song == null)
+                              .length,
                         ),
                       ),
                       if (blurb != null && blurb.isNotEmpty)
@@ -609,15 +681,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                               ? null
                               : () {
                                   HapticFeedback.selectionClick();
-                                  ref
-                                          .read(libraryQueryProvider.notifier)
-                                          .state = label;
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          const LibrarySearchPage(),
-                                    ),
-                                  );
+                                  LabelPage.open(context, label);
                                 },
                         ),
                       ),
@@ -790,7 +854,7 @@ class _AlbumBar extends ConsumerWidget {
         padding: const EdgeInsets.all(8),
         child: LiquidGlassLens(
           style:
-              ArchGlass.circle(radius: 24, amoled: isAmoledScheme(context)),
+              ArchGlass.circle(radius: 24, dark: isDarkGlass(context)),
           child: IconButton(
             onPressed: onBack,
             icon: Icon(Icons.arrow_back,
@@ -803,7 +867,7 @@ class _AlbumBar extends ConsumerWidget {
           padding: const EdgeInsets.all(8),
           child: LiquidGlassLens(
             style:
-                ArchGlass.capsule(radius: 24, amoled: isAmoledScheme(context)),
+                ArchGlass.capsule(radius: 24, dark: isDarkGlass(context)),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1085,21 +1149,24 @@ class _HiResArtState extends ConsumerState<_HiResArt> {
   }
 }
 
-/// Sticky controls row (WA0029): shuffle + pink Play + add-all,
-/// pinned under the mini header while tracks scroll beneath.
+/// Sticky controls row (WA0029): shuffle + pink Play + album
+/// download, pinned under the mini header while tracks scroll
+/// beneath. Download queues every track you do not own.
 class _ControlsHeader extends SliverPersistentHeaderDelegate {
   final Color wash;
   final bool showPause;
   final VoidCallback onPlayPause;
   final VoidCallback onShuffle;
-  final VoidCallback onAdd;
+  final VoidCallback onDownload;
+  final int missingCount;
 
   const _ControlsHeader({
     required this.wash,
     required this.showPause,
     required this.onPlayPause,
     required this.onShuffle,
-    required this.onAdd,
+    required this.onDownload,
+    this.missingCount = 0,
   });
 
   @override
@@ -1178,7 +1245,7 @@ class _ControlsHeader extends SliverPersistentHeaderDelegate {
           ),
           const SizedBox(width: 12),
           GestureDetector(
-            onTap: onAdd,
+            onTap: onDownload,
             child: Container(
               width: 52,
               height: 52,
@@ -1191,8 +1258,41 @@ class _ControlsHeader extends SliverPersistentHeaderDelegate {
                         .onSurface
                         .withValues(alpha: 0.08)),
               ),
-              child: Icon(Icons.add_rounded,
-                  color: Theme.of(context).colorScheme.onSurface, size: 24),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Icon(
+                    missingCount > 0
+                        ? Icons.cloud_download_outlined
+                        : Icons.check_circle_outline_rounded,
+                    color: missingCount > 0
+                        ? Theme.of(context).colorScheme.onSurface
+                        : archPink,
+                    size: 24,
+                  ),
+                  if (missingCount > 0)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 4, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: archPink,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '$missingCount',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ],
@@ -1202,7 +1302,9 @@ class _ControlsHeader extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(_ControlsHeader old) =>
-      wash != old.wash || showPause != old.showPause;
+      wash != old.wash ||
+      showPause != old.showPause ||
+      missingCount != old.missingCount;
 }
 
 /// Editorial blurb with MORE expander. Hidden when neither source

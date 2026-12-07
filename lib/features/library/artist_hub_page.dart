@@ -16,6 +16,7 @@ import 'artist_portrait.dart';
 import 'library_controls.dart';
 import 'library_providers.dart';
 import 'song_row.dart';
+import '../player/play_source.dart';
 
 /// Pre-artist hub (WA0010 grammar): the shallow stop between the
 /// Artists index and the full artist page. Circular portrait,
@@ -59,7 +60,8 @@ class _ArtistHubPageState extends ConsumerState<ArtistHubPage> {
   Future<void> _play(List<Song> queue, Song song) async {
     HapticFeedback.mediumImpact();
     final handler = ref.read(audioHandlerProvider);
-    await playAndOpen(ref, context, () => handler.playSong(song, queue));
+    await playAndOpen(ref, context, () => handler.playSong(song, queue,
+            source: PlaySource.artist(widget.artistName)));
   }
 
   void _playAll(List<Song> songs) {
@@ -71,7 +73,8 @@ class _ArtistHubPageState extends ConsumerState<ArtistHubPage> {
     if (songs.isEmpty) return;
     HapticFeedback.mediumImpact();
     final handler = ref.read(audioHandlerProvider);
-    await playAndOpen(ref, context, () => handler.playShuffled(songs));
+    await playAndOpen(ref, context, () => handler.playShuffled(songs,
+            source: PlaySource.artist(widget.artistName)));
   }
 
   /// Hub albums carry the year when the tags know it, else the count.

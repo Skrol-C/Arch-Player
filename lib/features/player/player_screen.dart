@@ -27,6 +27,7 @@ import 'format_marks.dart';
 import 'morph_icon.dart';
 import 'play_guarded.dart';
 import 'player_providers.dart';
+import 'source_line.dart';
 import 'track_menu.dart';
 import 'current_art.dart';
 import '../song/song_page.dart';
@@ -509,7 +510,7 @@ class _TopBar extends StatelessWidget {
             alignment: Alignment.centerRight,
             child: LiquidGlassLens(
               style: ArchGlass.circle(
-                  radius: 24, amoled: isAmoledScheme(context)),
+                  radius: 24, dark: isDarkGlass(context)),
               touch: ArchGlass.lensTouch(),
               child: SizedBox(
                 width: 48,
@@ -1104,6 +1105,7 @@ class _DragHeroState extends ConsumerState<_DragHero>
                               ],
                             ),
                           ),
+                          const SourceLine(),
                         ],
                       ),
                     ),

@@ -119,6 +119,39 @@ final downloadDirProvider = NotifierProvider<DownloadDirNotifier, String>(
   DownloadDirNotifier.new,
 );
 
+/// How many pulls run at once. One is the old single-file behaviour;
+/// every extension call gets its own runtime, so lanes are safe, but
+/// they are also three simultaneous downloads on one radio, hence a
+/// low ceiling and a user-facing switch.
+final downloadLanesProvider =
+    NotifierProvider<DownloadLanesNotifier, int>(DownloadLanesNotifier.new);
+
+class DownloadLanesNotifier extends Notifier<int> {
+  static const _key = 'arch.dlLanes';
+  static const min = 1;
+  static const max = 4;
+  static const fallback = 3;
+
+  @override
+  int build() {
+    _sync();
+    return fallback;
+  }
+
+  Future<void> _sync() async {
+    final prefs = await SharedPreferences.getInstance();
+    final v = prefs.getInt(_key);
+    if (v != null) state = v.clamp(min, max);
+  }
+
+  Future<void> set(int v) async {
+    final next = v.clamp(min, max);
+    if (next == state) return;
+    state = next;
+    (await SharedPreferences.getInstance()).setInt(_key, next);
+  }
+}
+
 /// Needle library root under shared Music (default `Needle`).
 /// Pulls file into Songs/{Artist}, Albums/{Album - Artist},
 /// Playlist/{Name} beneath it. Grandfathered pulls stay where

@@ -19,6 +19,7 @@ import '../shell/dock.dart';
 import 'artist_page.dart';
 import 'library_providers.dart';
 import 'song_row.dart';
+import '../player/play_source.dart';
 
 /// Remote collection page: one provider album or playlist, resolved
 /// live through the owning extension. Owned tracks play the file,
@@ -194,7 +195,8 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
       await playAndOpen(
         ref,
         context,
-        () => handler.playSong(owned.first, owned),
+        () => handler.playSong(owned.first, owned,
+          source: PlaySource.playlist(widget.name)),
       );
       return;
     }
@@ -238,6 +240,9 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
     }
     final quality = ref.read(downloadQualityProvider);
     final queue = ref.read(downloadQueueProvider.notifier);
+    // Album pulls carry one batch id so Needle and the shade present
+    // them as one album; playlist pulls stay individual tracks.
+    final batchId = widget.kind == 'album' ? queue.newBatchId() : '';
     for (final t in missing) {
       queue.enqueue(
         title: t.name,
@@ -245,6 +250,7 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
         album: widget.kind == 'album' ? widget.name : '',
         art: t.art,
         isrc: t.isrc,
+        batchId: batchId,
         providers: downloaders,
         providerId: widget.providerId,
         quality: quality,
@@ -430,13 +436,49 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
               ),
               const SizedBox(height: 4),
               Text(
-                '${widget.providerName} · ${tracks.length} track${tracks.length == 1 ? '' : 's'}'
-                '${ownedCount > 0 ? ' · $ownedCount yours' : ''}',
+                '${widget.providerName} · ${tracks.length} track${tracks.length == 1 ? '' : 's'}',
                 style: TextStyle(
                     color:
                         Theme.of(context).colorScheme.onSurfaceVariant,
                     fontSize: 13),
               ),
+              // Playlist creator: tappable into their artist page,
+              // like the album grammar's artist line.
+              if (widget.kind == 'playlist' &&
+                  widget.artist.trim().isNotEmpty) ...[
+                const SizedBox(height: 6),
+                GestureDetector(
+                  onTap: () =>
+                      ArtistPage.openIfAbsent(context, widget.artist.trim()),
+                  child: Text(
+                    'By ${widget.artist.trim()}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: archPink,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+              // Ownership chips: how much of this collection is
+              // already yours. Full set reads pink, partial neutral.
+              if (ownedCount > 0) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _metaChip(
+                      context,
+                      '$ownedCount of ${tracks.length} owned',
+                      pink: ownedCount == tracks.length,
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 16),
               if (widget.kind == 'album') _albumMeta(context),
               Row(
@@ -509,21 +551,45 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
           itemBuilder: (context, i) {
             final t = tracks[i];
             final owned = t.owned;
+            // Hairline between rows only, never after the last —
+            // same recipe as the local playlist page.
+            final divider = i < tracks.length - 1
+                ? Divider(
+                    height: 1,
+                    thickness: 1,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.12),
+                  )
+                : const SizedBox.shrink();
             if (owned != null) {
-              return SongRow(
-                song: owned,
-                isCurrent: ref.watch(currentSongProvider).value?.id == owned.id,
-                onTap: () => playAndOpen(
-                  ref,
-                  context,
-                  () => ref.read(audioHandlerProvider).playSong(owned, [
-                    for (final x in tracks)
-                      if (x.owned != null) x.owned!,
-                  ]),
-                ),
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SongRow(
+                    song: owned,
+                    isCurrent:
+                        ref.watch(currentSongProvider).value?.id == owned.id,
+                    onTap: () => playAndOpen(
+                      ref,
+                      context,
+                      () => ref
+                          .read(audioHandlerProvider)
+                          .playSong(owned, [
+                        for (final x in tracks)
+                          if (x.owned != null) x.owned!,
+                      ]),
+                    ),
+                  ),
+                  divider,
+                ],
               );
             }
-            return ListTile(
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 20,
                 vertical: 4,
@@ -541,7 +607,17 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
                       ),
                     )
                   : _thumbFallback(context),
-              title: Text(t.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              // Unowned rows read second-class (dimmed) but keep
+              // full art and tap-to-preview: browsable, audible.
+              title: Text(
+                t.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurfaceVariant),
+              ),
               subtitle: Text(
                 t.artists.isEmpty ? 'Unknown artist' : t.artists,
                 maxLines: 1,
@@ -574,9 +650,12 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
                   previewUrl: '',
                 );
               },
-            );
-          },
-        ),
+            ),
+            divider,
+          ],
+        );
+      },
+    ),
         const SliverToBoxAdapter(child: SizedBox(height: 140)),
       ],
     );
@@ -631,21 +710,25 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
     );
   }
 
-  Widget _metaChip(BuildContext context, String text) {
+  Widget _metaChip(BuildContext context, String text, {bool pink = false}) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-            color: Theme.of(context)
-                .colorScheme
-                .onSurface
-                .withValues(alpha: 0.16)),
+            color: pink
+                ? archPink.withValues(alpha: 0.6)
+                : Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.16)),
       ),
       child: Text(
         text,
         style: TextStyle(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          color: pink
+              ? archPink
+              : Theme.of(context).colorScheme.onSurfaceVariant,
           fontSize: 11,
           fontWeight: FontWeight.w700,
         ),

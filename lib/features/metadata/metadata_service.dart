@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -11,6 +12,23 @@ import '../../core/secrets.local.dart' as secrets;
 import '../automix/automix_pcm.dart';
 import '../library/data/tag_fields.dart';
 import '../lyrics/word_lyrics.dart';
+
+/// Bulk embedded-tag read for [MetadataService.warmTags]. Top-level so
+/// the isolate closure captures only the path list, never the service.
+Map<String, (double?, String)> _readTagsBulk(List<String> paths) {
+  final out = <String, (double?, String)>{};
+  for (final p in paths) {
+    try {
+      final tags = readTagFields(p);
+      final raw = double.tryParse((tags[kBpm] ?? '').trim());
+      final bpm = (raw != null && raw > 0 && raw <= 300) ? raw : null;
+      out[p] = (bpm, (tags[kKey] ?? '').trim());
+    } catch (_) {
+      out[p] = (null, '');
+    }
+  }
+  return out;
+}
 
 /// Enriches a local artist name: MusicBrainz (identity + discography),
 /// Deezer (portrait + top tracks), Last.fm (bio). Three independent lanes -
@@ -165,6 +183,10 @@ class DzAlbumTrack {
   final String isrc;
   final String artist;
 
+  /// Featured/collaborating artists from the provider, in order.
+  /// Joined with [artist] by callers that need a display credit.
+  final List<String> contributors;
+
   const DzAlbumTrack({
     required this.rank,
     required this.title,
@@ -172,7 +194,26 @@ class DzAlbumTrack {
     this.durationSecs = 0,
     this.isrc = '',
     this.artist = '',
+    this.contributors = const [],
   });
+
+  /// The track's own credit: main artist plus contributors, deduped.
+  /// Empty when the lane carried nothing (callers fall back).
+  String get credit {
+    final names = <String>[];
+    if (artist.trim().isNotEmpty) names.add(artist.trim());
+    for (final c in contributors) {
+      final n = c.trim();
+      if (n.isNotEmpty && !names.contains(n)) names.add(n);
+    }
+    return names.join(', ');
+  }
+}
+
+/// Apple catalog 401 inside the Zarz lane: refresh the scraped
+/// token once and retry. Internal to the lane, never crosses it.
+class _ZarzAuth implements Exception {
+  const _ZarzAuth();
 }
 
 class MetadataService {
@@ -602,13 +643,14 @@ class MetadataService {
   }) async {
     final cached = await _readLyricCache(songId);
     if (cached != null) return cached;
-    final doc = await _lrclibFetch(
+    // Word-level first: Zarz-LRC word-sync wins, LRCLib covers the
+    // rest. One concurrent fetch, slowest lane sets the latency.
+    final doc = await wordFirstDocFor(
       artist: artist,
       title: title,
       album: album,
       durationSecs: durationSecs,
     );
-    if (doc == null) return const LyricDoc();
     await _writeLyricCache(songId, doc);
     return doc;
   }
@@ -636,6 +678,265 @@ class MetadataService {
     }
   }
 
+  /// Word-level first: Zarz-LRC word-sync wins, then LRCLib words,
+  /// then any usable synced/plain from either. Powers playback,
+  /// pull-time enrichment, and Song Doctor's word round from one
+  /// call. Never throws.
+  Future<LyricDoc> wordFirstDocFor({
+    required String artist,
+    required String title,
+    String album = '',
+    required int durationSecs,
+  }) async {
+    final results = await Future.wait<LyricDoc?>([
+      zarzDocFor(
+          artist: artist,
+          title: title,
+          album: album,
+          durationSecs: durationSecs),
+      _lrclibFetch(
+          artist: artist,
+          title: title,
+          album: album,
+          durationSecs: durationSecs),
+    ]);
+    final z = results[0] ?? const LyricDoc();
+    final l = results[1];
+    if (z.hasWords) return z;
+    if (l != null && l.hasWords) return l;
+    if (z.hasSynced || z.hasPlain || z.instrumental) return z;
+    return l ?? const LyricDoc();
+  }
+
+  /// Zarz-LRC word-sync lane (Apple Music catalog; mechanism per
+  /// Mornye's built-in provider, GPL-compatible + attributed).
+  /// Token scraped from Apple's web client, song resolved by
+  /// title/artist/duration scoring, words arrive per-word
+  /// timestamped. First rung everywhere words matter; misses fall
+  /// through to LRCLib. Never throws: every failure is an empty
+  /// doc plus a log line.
+  Future<LyricDoc> zarzDocFor({
+    required String artist,
+    required String title,
+    String album = '',
+    required int durationSecs,
+  }) async {
+    try {
+      var token = await _zarzAppleToken().timeout(
+        const Duration(seconds: 15),
+      );
+      if (token.isEmpty) {
+        ArchLog.i('zarz', 'miss: no apple token for $artist - $title');
+        return const LyricDoc();
+      }
+      var id = await _zarzAppleSongId(
+        title: title,
+        artist: artist,
+        durationSecs: durationSecs,
+        token: token,
+      ).timeout(const Duration(seconds: 20));
+      if (id.isEmpty) {
+        // Delayed 401: refresh once, retry once. A true miss just
+        // misses twice and falls through.
+        _zarzAppleTokenCache = '';
+        token = await _zarzAppleToken().timeout(
+          const Duration(seconds: 15),
+        );
+        if (token.isEmpty) return const LyricDoc();
+        id = await _zarzAppleSongId(
+          title: title,
+          artist: artist,
+          durationSecs: durationSecs,
+          token: token,
+        ).timeout(const Duration(seconds: 20));
+        if (id.isEmpty) {
+          ArchLog.i('zarz', 'miss: no catalog id for $artist - $title');
+          return const LyricDoc();
+        }
+      }
+      return await _zarzFetch(id,
+          artist: artist, title: title, preferredLangs: _deviceLangs());
+    } catch (e) {
+      ArchLog.w('zarz', 'lane failed for $artist - $title: $e');
+      return const LyricDoc();
+    }
+  }
+
+  String _zarzAppleTokenCache = '';
+
+  /// Apple web-client JWT, scraped like the reference client does:
+  /// landing page -> index bundle -> token regex. Cached in memory;
+  /// cleared on 401. Empty on any failure.
+  Future<String> _zarzAppleToken() async {
+    if (_zarzAppleTokenCache.isNotEmpty) return _zarzAppleTokenCache;
+    try {
+      final res = await http
+          .get(Uri.parse('https://beta.music.apple.com'),
+              headers: {'User-Agent': _userAgent})
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) return '';
+      final m = RegExp(r"""/assets/index~[^"' <]+\.js""")
+          .firstMatch(res.body);
+      if (m == null) return '';
+      final js = await http
+          .get(
+              Uri.parse('https://beta.music.apple.com${m.group(0)}'),
+              headers: {'User-Agent': _userAgent})
+          .timeout(const Duration(seconds: 20));
+      if (js.statusCode != 200) return '';
+      final t = RegExp(r'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+')
+          .firstMatch(js.body);
+      if (t == null) return '';
+      _zarzAppleTokenCache = t.group(0)!;
+      ArchLog.i('zarz', 'apple token ok');
+      return _zarzAppleTokenCache;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Apple catalog song id by title/artist/duration scoring.
+  /// Throws [_ZarzAuth] on 401 so the caller refreshes once.
+  /// Empty when nothing matches. Never throws otherwise.
+  Future<String> _zarzAppleSongId({
+    required String title,
+    required String artist,
+    required int durationSecs,
+    required String token,
+  }) async {
+    final q = '$title $artist'.trim();
+    if (q.isEmpty) return '';
+    try {
+      final uri =
+          Uri.parse('https://amp-api.music.apple.com/v1/catalog/us/search')
+              .replace(queryParameters: {
+        'term': q,
+        'types': 'songs',
+        'limit': '25',
+        'l': 'en-US',
+        'platform': 'web',
+        'format[resources]': 'map',
+        'include[songs]': 'artists',
+        'extend': 'artistUrl',
+      });
+      final res = await http.get(uri, headers: {
+        'Authorization': 'Bearer $token',
+        'Origin': 'https://music.apple.com',
+        'Referer': 'https://music.apple.com/',
+        'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:95.0) Gecko/20100101 Firefox/95.0',
+        'Accept': 'application/json',
+        'Accept-Language': 'en-US,en;q=0.5',
+        'x-apple-renewal': 'true',
+      }).timeout(const Duration(seconds: 20));
+      if (res.statusCode == 401) throw _ZarzAuth();
+      if (res.statusCode != 200) return '';
+      final m = jsonDecode(res.body) as Map;
+      final songs = ((m['results'] as Map?)?['songs'] as Map?)?['data'];
+      final resources =
+          ((m['resources'] as Map?)?['songs'] as Map?) ?? const {};
+      final list = songs is List ? songs : const [];
+      final id = zarzPickSongId(
+        list,
+        resources,
+        title: title,
+        artist: artist,
+        durationSecs: durationSecs,
+      );
+      if (id.isEmpty) {
+        // Miss autopsy: first few candidates with the computed
+        // verdicts, so the rejecting filter names itself.
+        final probe = StringBuffer();
+        var n = 0;
+        for (final s in list) {
+          if (n >= 4 || s is! Map) continue;
+          final sid = (s['id'] as String?) ?? '';
+          final attrs =
+              resources[sid] is Map ? resources[sid]['attributes'] : null;
+          if (attrs is! Map) continue;
+          final an = (attrs['artist_name'] as String?) ?? (attrs['artistName'] as String?) ?? '';
+          final nm = (attrs['name'] as String?) ?? '';
+          final dd = (attrs['duration_in_millis'] as num?)?.toInt() ?? (attrs['durationInMillis'] as num?)?.toInt() ?? 0;
+          probe.write(
+              '[$nm / $an ${dd ~/ 1000}s t=${normTitle(nm) == normTitle(title)} a=${artistsOverlap(an, artist)}] ');
+          n++;
+        }
+        ArchLog.i('zarz',
+            'miss: no catalog id for $artist - $title (${list.length} candidates): $probe');
+      }
+      return id;
+    } catch (e) {
+      if (e is _ZarzAuth) rethrow;
+      return '';
+    }
+  }
+
+  /// Device language codes, most specific first (`en_US` ->
+  /// `en` -> `en` fallback): translation groups match against these.
+  /// Never throws; unknown locale degrades to English-first.
+  List<String> _deviceLangs() {
+    try {
+      final raw = Platform.localeName.replaceAll('-', '_');
+      final parts = raw.split('_').where((p) => p.isNotEmpty).toList();
+      final out = <String>[raw.toLowerCase()];
+      if (parts.isNotEmpty) out.add(parts.first.toLowerCase());
+      if (!out.contains('en')) out.add('en');
+      return out.toSet().toList();
+    } catch (_) {
+      return const ['en'];
+    }
+  }
+
+  /// Zarz-LRC fetch + map: synced LRC lines plus compact word
+  /// timings in our house format (words carry own trailing
+  /// spaces, per the lyricsfile convention). Empty on miss.
+  Future<LyricDoc> _zarzFetch(
+    String id, {
+    required String artist,
+    required String title,
+    List<String> preferredLangs = const ['en'],
+  }) async {
+    try {
+      final res = await http
+          .get(Uri.parse('https://api.zarz.moe/apple-music/lyrics')
+              .replace(queryParameters: {'id': id, 'v': '1'}))
+          .timeout(const Duration(seconds: 30));
+      if (res.statusCode == 404) {
+        ArchLog.i('zarz', 'miss: no lyrics for $artist - $title');
+        return const LyricDoc();
+      }
+      if (res.statusCode != 200) {
+        ArchLog.i('zarz', 'miss: HTTP ${res.statusCode} for $artist - $title');
+        return const LyricDoc();
+      }
+      final doc = zarzLyricsFromPayload(jsonDecode(res.body) as Map,
+          preferredLangs: preferredLangs);
+      var wordCount = 0;
+      var lineCount = 0;
+      try {
+        final wm = jsonDecode(doc.wordTimings ?? '') as Map;
+        for (final l in ((wm['lines'] as List?) ?? const [])) {
+          lineCount++;
+          wordCount += (((l as Map)['w'] as List?) ?? const []).length;
+        }
+      } catch (_) {}
+      ArchLog.i(
+        'zarz',
+        doc.hasWords
+            ? 'hit: word-sync for $artist - $title ($wordCount words, $lineCount lines)'
+            : doc.hasSynced
+                ? 'hit: synced (no words) for $artist - $title'
+                : doc.hasPlain
+                    ? 'hit: plain for $artist - $title'
+                    : 'miss: empty payload for $artist - $title',
+      );
+      return doc;
+    } catch (e) {
+      ArchLog.w('zarz', 'fetch failed for $artist - $title: $e');
+      return const LyricDoc();
+    }
+  }
+
   /// Persist a Finder pick so the player shows it. Cache only — the
   /// file itself is untouched (rewriting embedded lyrics is a
   /// Doctor-apply concern, and PaxSenIX lines never embed anyway).
@@ -655,7 +956,7 @@ class MetadataService {
     }
   }
 
-  /// Remote (unowned) lyrics: same ladder, network-only, never
+  /// Remote (unowned) lyrics: word-level first, network-only, never
   /// cached - there is no song id to key on.
   Future<LyricDoc> lyricsForRemote({
     required String artist,
@@ -663,13 +964,12 @@ class MetadataService {
     required String album,
     required int durationSecs,
   }) async {
-    return await _lrclibFetch(
-          artist: artist,
-          title: title,
-          album: album,
-          durationSecs: durationSecs,
-        ) ??
-        const LyricDoc();
+    return await wordFirstDocFor(
+      artist: artist,
+      title: title,
+      album: album,
+      durationSecs: durationSecs,
+    );
   }
 
   Future<LyricDoc?> _lrclibFetch({
@@ -774,6 +1074,56 @@ class MetadataService {
       }
     }
     return LyricSource.lrclib;
+  }
+
+  /// Word upgrade for embedded lyrics: the file carries lines but
+  /// no timings. Grafts network (or cached) word timings onto the
+  /// file's own lines when the line counts match exactly — a
+  /// mismatch means a different recording, never force it. The
+  /// merged doc is cached, so the lookup happens once. Never throws.
+  Future<LyricDoc?> upgradeWithWords(Song song, LyricDoc embedded) async {
+    final base = embedded.syncedLrc ?? embedded.plain ?? '';
+    final baseLines =
+        base.split('\n').where((l) => l.trim().isNotEmpty).length;
+    if (baseLines == 0) return null;
+    bool fits(LyricDoc d) {
+      if (!d.hasWords) return false;
+      final lines = documentFromWordTimings(d.wordTimings)?.lines;
+      return lines != null && lines.length == baseLines;
+    }
+
+    LyricDoc graft(LyricDoc words) => LyricDoc(
+          plain: embedded.plain,
+          syncedLrc: embedded.syncedLrc,
+          instrumental: embedded.instrumental,
+          wordTimings: words.wordTimings,
+          source: words.source,
+        );
+    try {
+      final cached = await _readLyricCache(song.id);
+      if (cached != null && fits(cached)) {
+        ArchLog.i('lyrics', 'words from cache for ${song.title}');
+        return graft(cached);
+      }
+      final net = await wordFirstDocFor(
+        title: song.title,
+        artist: song.artist,
+        album: song.album,
+        durationSecs: song.duration.inSeconds,
+      );
+      if (!fits(net)) {
+        if (net.hasWords || net.hasSynced || net.hasPlain) {
+          ArchLog.i('lyrics',
+              'word upgrade skipped (line mismatch) for ${song.title}');
+        }
+        return null;
+      }
+      await _writeLyricCache(song.id, graft(net));
+      ArchLog.i('lyrics', 'words grafted for ${song.title}');
+      return graft(net);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// AcoustID match for a chromaprint fingerprint (decoded in Rust,
@@ -953,6 +1303,10 @@ class MetadataService {
         instrumental: m['instrumental'] == true,
         picked: m['picked'] == true,
         wordTimings: m['words'] as String?,
+        // Added after v2: absent keys read as untranslated, so old
+        // cache files stay valid without a version bump.
+        translatedLrc: m['translated'] as String?,
+        translationLang: (m['transLang'] as String?) ?? '',
       );
     } catch (_) {
       return null;
@@ -973,6 +1327,10 @@ class MetadataService {
           'synced': doc.syncedLrc,
           'instrumental': doc.instrumental,
           'words': doc.wordTimings,
+          if (doc.translatedLrc != null)
+            'translated': doc.translatedLrc,
+          if (doc.translationLang.isNotEmpty)
+            'transLang': doc.translationLang,
           // The source rides along so a saved PaxSenIX pick still
           // reads "external" instead of being relabelled LRCLib.
           'source': doc.source.name,
@@ -1020,23 +1378,9 @@ class MetadataService {
       final out = <TopTrack>[];
       for (final t in list) {
         final m = t as Map;
-        final album = m['album'] as Map?;
         rank++;
-        out.add(
-          TopTrack(
-            rank: (m['rank'] as num?)?.toInt() ?? (1000000 - rank),
-            title: (m['title'] as String?) ?? 'Unknown title',
-            albumTitle: (album?['title'] as String?) ?? '',
-            // XL first: this art goes full-screen in the player.
-            // Medium is a 250px blur blown up to 800px.
-            coverUrl: (album?['cover_xl'] as String?) ??
-                (album?['cover_big'] as String?) ??
-                (album?['cover_medium'] as String?) ??
-                (album?['cover'] as String?),
-            duration: Duration(seconds: (m['duration'] as num?)?.toInt() ?? 0),
-            previewUrl: m['preview'] as String?,
-          ),
-        );
+        out.add(parseDzTopTrack(m, rank,
+            fallbackRank: 1000000 - rank));
       }
       out.sort((a, b) => b.rank.compareTo(a.rank));
       ArchLog.i(
@@ -2180,18 +2524,7 @@ class MetadataService {
             break;
           }
         }
-        out.add(
-          TopTrack(
-            rank: rank,
-            title: (t['name'] as String?)?.trim().isNotEmpty == true
-                ? (t['name'] as String)
-                : 'Unknown title',
-            albumTitle: '',
-            coverUrl: cover.isEmpty ? null : cover,
-            duration: Duration.zero,
-            previewUrl: null,
-          ),
-        );
+        out.add(parseLfmTopTrack(t, rank, artistName, cover));
       }
       if (out.isNotEmpty) {
         ArchLog.i('meta', 'top tracks lastfm fallback: $artistName (${out.length})');
@@ -2319,6 +2652,38 @@ class MetadataService {
     return out;
   }
 
+  /// Embedded BPM/key per path, warmed off the main isolate. The mix
+  /// tick calls [musicalInfoCached] for every song on every refill;
+  /// reading tags there synchronously froze the UI for ~700ms on a
+  /// 25+ song playlist (the AutoMix enable hang).
+  final Map<String, ({double? bpm, String key})> _tagMemo = {};
+  final Set<String> _tagWarmPending = {};
+
+  /// Read embedded tags for [paths] in an isolate and memoize them.
+  /// Deduped against the memo and any in-flight warm; never throws.
+  Future<void> warmTags(Iterable<String> paths) async {
+    final todo = [
+      for (final p in paths)
+        if (p.isNotEmpty &&
+            !_tagMemo.containsKey(p) &&
+            !_tagWarmPending.contains(p))
+          p,
+    ];
+    if (todo.isEmpty) return;
+    _tagWarmPending.addAll(todo);
+    try {
+      final out = await Isolate.run(() => _readTagsBulk(todo));
+      for (final e in out.entries) {
+        _tagMemo[e.key] = (bpm: e.value.$1, key: e.value.$2);
+      }
+      ArchLog.i('metadata', 'tags warmed ${out.length}');
+    } catch (e) {
+      ArchLog.w('metadata', 'tag warm failed: $e');
+    } finally {
+      _tagWarmPending.removeAll(todo);
+    }
+  }
+
   /// Cache-only musical lookup: embedded tags plus the disk cache,  /// never network and never DSP. This is the automix planning path —
   /// it must answer in microseconds, so anything unresolved returns
   /// null and the crossfade falls back to its neutral length.
@@ -2332,12 +2697,15 @@ class MetadataService {
     double? bpm;
     var key = '';
     if (path.isNotEmpty) {
-      try {
-        final tags = readTagFields(path);
-        final raw = double.tryParse((tags[kBpm] ?? '').trim());
-        if (raw != null && raw > 0 && raw <= 300) bpm = raw;
-        key = (tags[kKey] ?? '').trim();
-      } catch (_) {}
+      final memo = _tagMemo[path];
+      if (memo != null) {
+        bpm = memo.bpm;
+        key = memo.key.trim();
+      } else {
+        // Never block a tick on file I/O: warm it off-main and answer
+        // "unknown" this round. The next refill sees the memo.
+        unawaited(warmTags([path]));
+      }
     }
     final cached =
         _musicalDisk['${artist.toLowerCase()}\u0000${title.toLowerCase()}'];
@@ -2990,6 +3358,10 @@ class MetadataService {
               durationSecs: (m['duration'] as num?)?.toInt() ?? 0,
               isrc: (m['isrc'] as String?) ?? '',
               artist: ((m['artist'] as Map?)?['name'] as String?) ?? '',
+              contributors: [
+                for (final c in (m['contributors'] as List?) ?? const [])
+                  if (c is Map) ((c['name'] as String?) ?? ''),
+              ]..removeWhere((n) => n.isEmpty),
             ),
           );
         }
@@ -4132,6 +4504,22 @@ class MetadataService {
     }
   }
 
+  /// MusicBrainz artist credit for one track: names joined with
+  /// their own joinphrases ("A feat. B"), so a collaboration reads
+  /// exactly as the release credits it. Empty when absent.
+  static String _mbTrackCredit(Map m) {
+    final credits = (m['artist-credit'] as List?) ?? const [];
+    final buf = StringBuffer();
+    for (final c in credits) {
+      if (c is! Map) continue;
+      final name = (c['name'] as String?)?.trim() ?? '';
+      if (name.isEmpty) continue;
+      buf.write(name);
+      buf.write((c['joinphrase'] as String?) ?? '');
+    }
+    return buf.toString().trim();
+  }
+
   Future<List<AlbumTrack>> _dzAlbumTracks(String artist, String album) async {
     final id = await _dzAlbumId(artist, album);
     if (id == 0) return const [];
@@ -4147,8 +4535,23 @@ class MetadataService {
           position: ((t as Map)['track_position'] as num?)?.toInt() ?? ++pos,
           title: ((t)['title'] as String?) ?? 'Unknown track',
           durationSecs: ((t)['duration'] as num?)?.toInt() ?? 0,
+          artist: _dzTrackCredit(t),
         ),
     ];
+  }
+
+  /// Deezer track credit: main artist plus contributing artists, in
+  /// provider order. This is the track's own credit, not the album's.
+  static String _dzTrackCredit(Map t) {
+    final names = <String>[];
+    final main = (t['artist'] as Map?)?['name'] as String?;
+    if (main != null && main.trim().isNotEmpty) names.add(main.trim());
+    for (final c in (t['contributors'] as List?) ?? const []) {
+      if (c is! Map) continue;
+      final n = (c['name'] as String?)?.trim() ?? '';
+      if (n.isNotEmpty && !names.contains(n)) names.add(n);
+    }
+    return names.join(', ');
   }
 
   /// MB tracklist + credit rels in one release lookup
@@ -4234,6 +4637,7 @@ class MetadataService {
             position: (m['position'] as num?)?.toInt() ?? out.length + 1,
             title: (m['title'] as String?) ?? 'Unknown track',
             durationSecs: lenMs > 0 ? lenMs ~/ 1000 : 0,
+            artist: _mbTrackCredit(m),
           ),
         );
         final relations = (m['relations'] as List?) ?? [];
@@ -4286,6 +4690,7 @@ class MetadataService {
             position: ((e as Map)['p'] as num?)?.toInt() ?? 0,
             title: (e['t'] as String?) ?? 'Unknown track',
             durationSecs: (e['d'] as num?)?.toInt() ?? 0,
+            artist: (e['a'] as String?) ?? '',
           ),
       ];
     } catch (_) {
@@ -4327,7 +4732,12 @@ class MetadataService {
           'v': _schema,
           'tracks': [
             for (final t in tracks)
-              {'p': t.position, 't': t.title, 'd': t.durationSecs},
+              {
+                'p': t.position,
+                't': t.title,
+                'd': t.durationSecs,
+                if (t.artist.isNotEmpty) 'a': t.artist,
+              },
           ],
           'credits': [
             for (final c in credits) {'n': c.name, 'r': c.role, 'm': c.mbid},
@@ -4470,3 +4880,313 @@ class MetadataService {
     } catch (_) {}
   }
 }
+
+/// Deezer top-track JSON -> TopTrack, pure and unit-tested. Main
+/// artist plus featured contributors in provider order ("A, B, C");
+/// the row's own credit, never the page's. Empty names stay empty
+/// (callers fall back to the page artist) — a missing field is
+/// data, never an error.
+TopTrack parseDzTopTrack(Map m, int rank, {required int fallbackRank}) {
+  final album = m['album'] as Map?;
+  final names = <String>[];
+  final main = (m['artist'] as Map?)?['name'] as String?;
+  if (main != null && main.trim().isNotEmpty) names.add(main.trim());
+  for (final c in (m['contributors'] as List?) ?? const []) {
+    if (c is! Map) continue;
+    final n = (c['name'] as String?)?.trim() ?? '';
+    if (n.isNotEmpty && !names.contains(n)) names.add(n);
+  }
+  return TopTrack(
+    rank: (m['rank'] as num?)?.toInt() ?? fallbackRank,
+    title: (m['title'] as String?) ?? 'Unknown title',
+    albumTitle: (album?['title'] as String?) ?? '',
+    // XL first: this art goes full-screen in the player.
+    // Medium is a 250px blur blown up to 800px.
+    coverUrl: (album?['cover_xl'] as String?) ??
+        (album?['cover_big'] as String?) ??
+        (album?['cover_medium'] as String?) ??
+        (album?['cover'] as String?),
+    duration: Duration(seconds: (m['duration'] as num?)?.toInt() ?? 0),
+    previewUrl: m['preview'] as String?,
+    artist: names.join(', '),
+    contributors: names,
+  );
+}
+
+/// Last.fm top-track JSON -> TopTrack, pure and unit-tested. The
+/// lane carries no per-track credit: the page artist is stamped
+/// explicitly as fallback (visible, not accidental).
+TopTrack parseLfmTopTrack(Map t, int rank, String pageArtist, String cover) {
+  return TopTrack(
+    rank: rank,
+    title: (t['name'] as String?)?.trim().isNotEmpty == true
+        ? (t['name'] as String)
+        : 'Unknown title',
+    albumTitle: '',
+    coverUrl: cover.isEmpty ? null : cover,
+    duration: Duration.zero,
+    previewUrl: null,
+    artist: pageArtist,
+    contributors: pageArtist.isEmpty ? const [] : [pageArtist],
+  );
+}
+
+/// Apple catalog pick for the Zarz lane: normalized title must
+/// match, artists must overlap; duration-close wins, plain
+/// title+artist is the fallback. Empty when nothing qualifies.
+/// Pure: unit-tested.
+String zarzPickSongId(
+  List<dynamic> songs,
+  Map resources, {
+  required String title,
+  required String artist,
+  required int durationSecs,
+}) {
+  String best = '';
+  var bestScore = -1;
+  String bestStrict = '';
+  var bestStrictScore = -1;
+  for (final s in songs) {
+    if (s is! Map) continue;
+    final id = (s['id'] as String?) ?? '';
+    if (id.trim().isEmpty) continue;
+    // Attributes ride the data items; the resources map is the
+    // fallback (its entries can be sparse). Apple speaks camelCase
+    // here (artistName/durationInMillis); snake_case accepted too.
+    final resAttrs =
+        resources[id] is Map ? resources[id]['attributes'] : null;
+    final attrs = s['attributes'] is Map ? s['attributes'] : resAttrs;
+    if (attrs is! Map) continue;
+    final name = (attrs['name'] as String?) ?? '';
+    final an = (attrs['artist_name'] as String?) ??
+        (attrs['artistName'] as String?) ??
+        '';
+    final durMs = (attrs['duration_in_millis'] as num?)?.toInt() ??
+        (attrs['durationInMillis'] as num?)?.toInt() ??
+        0;
+    final durSecs = durMs ~/ 1000;
+    if (normTitle(name) != normTitle(title)) continue;
+    if (!artistsOverlap(an, artist)) continue;
+    var score = 2;
+    if (durationSecs > 0 &&
+        durSecs > 0 &&
+        durClose(durationSecs, durSecs, window: 8)) {
+      score = 3;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = id.trim();
+    }
+    if (score == 3 && score > bestStrictScore) {
+      bestStrictScore = score;
+      bestStrict = id.trim();
+    }
+  }
+  return bestStrict.isNotEmpty ? bestStrict : best;
+}
+
+/// Apple first-party payload (Zarz-LRC) -> LyricDoc. `content[]`
+/// lines carry per-word timestamp/endtime details; kind `unsynced`
+/// carries plain text. Words keep their own trailing spaces (the
+/// lyricsfile convention our stage renders); syllable pieces marked
+/// `part` join the current word. Timestamp mismatches fall back to
+/// the line start; empty payloads miss. `metadata.translations[]`
+/// groups attach timestamp-matched translation lines when one
+/// matches a preferred language (`preferredLangs`, ISO-ish codes,
+/// device language first). Pure: unit-tested.
+LyricDoc zarzLyricsFromPayload(Map m, {List<String> preferredLangs = const ['en']}) {
+  try {
+    final kind = ((m['type'] as String?) ?? '').toLowerCase();
+    if (kind == 'unsynced') {
+      final plain = (m['plain'] as String?)?.trim() ?? '';
+      if (plain.isEmpty) return const LyricDoc();
+      return LyricDoc(plain: plain, source: LyricSource.zarz);
+    }
+    final content = (m['content'] as List?) ?? const [];
+    final lines = <Map<String, Object>>[];
+    final lrc = StringBuffer();
+
+    void emitLine(Map l, {bool background = false}) {
+      final lineStart = (l['timestamp'] as num?)?.toInt();
+      final lineEnd = (l['endtime'] as num?)?.toInt();
+      final details = (l['text'] as List?) ?? const [];
+      // Stage 1: raw spans in order.
+      final spans = <_ZSpan>[];
+      for (final d in details) {
+        if (d is! Map) continue;
+        final text = (d['text'] as String?) ?? '';
+        if (text.trim().isEmpty) continue;
+        spans.add(_ZSpan(
+          text,
+          (d['timestamp'] as num?)?.toInt(),
+          (d['endtime'] as num?)?.toInt(),
+          d['part'] == true,
+        ));
+      }
+      if (spans.isEmpty) return;
+      // Stage 2: join `part` pieces; word ends take a trailing space.
+      final words = <List<Object?>>[];
+      var buf = StringBuffer();
+      int? bs;
+      for (var i = 0; i < spans.length; i++) {
+        final sp = spans[i];
+        bs ??= sp.s ?? lineStart;
+        buf.write(sp.text);
+        if (!sp.part) {
+          buf.write(' ');
+          words.add([
+            bs ?? lineStart,
+            sp.e,
+            buf.toString(),
+          ]);
+          buf = StringBuffer();
+          bs = null;
+        }
+      }
+      if (buf.isNotEmpty) {
+        words.add([bs ?? lineStart, null, buf.toString()]);
+      }
+      words.removeWhere((w) =>
+          (w[2] as String).trim().isEmpty || w[0] == null);
+      if (words.isEmpty) return;
+      // Backing lines read parenthesized: the stage sways them and
+      // sets them small, karaoke convention, no extra flags needed.
+      if (background) {
+        words.first[2] = '(${(words.first[2] as String).trimLeft()}';
+        final last = words.last;
+        last[2] = '${(last[2] as String).trimRight()}) ';
+      }
+      final s = lineStart ?? (words.first[0] as int);
+      var e = lineEnd ?? (words.last[1] as int?);
+      // Missing ends inherit the next word's start (sweep holds),
+      // the last word the line end.
+      for (var i = 0; i < words.length; i++) {
+        if (words[i][1] == null) {
+          words[i][1] = i + 1 < words.length
+              ? words[i + 1][0]
+              : e ?? words[i][0];
+        }
+      }
+      e ??= words.last[1] as int? ?? s;
+      if (e < s) e = s;
+      lines.add({'s': s, 'e': e, 'w': words});
+      lrc.writeln(
+          '${_zarzLrcStamp(s)}${words.map((w) => w[2] as String).join().trimRight()}');
+    }
+
+    for (final l in content) {
+      if (l is! Map) continue;
+      emitLine(l);
+      // Background/ad-lib lines ride alongside: same treatment,
+      // parenthesized so the stage sways them small.
+      final bg = (l['backgroundLines'] as List?) ??
+          (l['backgroundlines'] as List?) ??
+          const [];
+      for (final b in bg) {
+        if (b is Map) emitLine(b, background: true);
+      }
+    }
+    if (lines.isEmpty) return const LyricDoc();
+    final starts = [for (final l in lines) (l['s'] as int)];
+    final trans = _zarzPickTranslation(m, starts, preferredLangs);
+    String? transLrc;
+    var transLang = '';
+    if (trans != null) {
+      final buf = StringBuffer();
+      for (var i = 0; i < starts.length; i++) {
+        final t = trans.lines[i];
+        if (t == null) continue;
+        buf.writeln('${_zarzLrcStamp(starts[i])}$t');
+      }
+      final text = buf.toString().trim();
+      if (text.isNotEmpty) {
+        transLrc = text;
+        transLang = trans.lang;
+      }
+    }
+    return LyricDoc(
+      syncedLrc: lrc.toString().trim(),
+      source: LyricSource.zarz,
+      wordTimings: jsonEncode({'lines': lines}),
+      translatedLrc: transLrc,
+      translationLang: transLang,
+    );
+  } catch (_) {
+    return const LyricDoc();
+  }
+}
+
+/// One translation group matched to content line starts.
+class _ZarzTranslation {
+  final String lang;
+  final List<String?> lines;
+  const _ZarzTranslation(this.lang, this.lines);
+}
+
+/// Pick the best translation group (preferred language order,
+/// then first with lines) and timestamp-match its lines onto the
+/// content starts (±3s window). Null when nothing usable.
+_ZarzTranslation? _zarzPickTranslation(
+    Map m, List<int> starts, List<String> preferred) {
+  final meta = m['metadata'];
+  if (meta is! Map) return null;
+  final groups = meta['translations'];
+  if (groups is! List) return null;
+  Map<String, dynamic>? best;
+  var bestRank = 1 << 30;
+  for (final g in groups) {
+    if (g is! Map) continue;
+    final lang = ((g['lang'] as String?) ?? '').toLowerCase();
+    if (lang.isEmpty) continue;
+    final lines = g['lines'];
+    if (lines is! List || lines.isEmpty) continue;
+    var rank = preferred.indexWhere(
+        (p) => lang == p.toLowerCase() || lang.startsWith('${p.toLowerCase()}-'));
+    if (rank < 0) rank = preferred.length + 1;
+    if (rank < bestRank) {
+      bestRank = rank;
+      best = {'lang': lang, 'lines': lines};
+    }
+  }
+  if (best == null) return null;
+  final out = List<String?>.filled(starts.length, null);
+  var hits = 0;
+  for (final l in (best['lines'] as List)) {
+    if (l is! Map) continue;
+    final t = (l['timestamp'] as num?)?.toInt();
+    final text = (l['text'] as String?)?.trim() ?? '';
+    if (t == null || text.isEmpty) continue;
+    var bi = -1;
+    var bd = 3000;
+    for (var i = 0; i < starts.length; i++) {
+      final d = (starts[i] - t).abs();
+      if (d < bd) {
+        bd = d;
+        bi = i;
+      }
+    }
+    if (bi >= 0 && (out[bi] == null || bd < 1500)) {
+      out[bi] = text;
+      hits++;
+    }
+  }
+  if (hits == 0) return null;
+  return _ZarzTranslation(best['lang'] as String, out);
+}
+
+class _ZSpan {
+  final String text;
+  final int? s;
+  final int? e;
+  final bool part;
+  const _ZSpan(this.text, this.s, this.e, this.part);
+}
+
+String _zarzLrcStamp(int ms) {
+  if (ms < 0) ms = 0;
+  final mm = (ms ~/ 60000).toString().padLeft(2, '0');
+  final ss = ((ms % 60000) ~/ 1000).toString().padLeft(2, '0');
+  final cc = ((ms % 1000) ~/ 10).toString().padLeft(2, '0');
+  return '[$mm:$ss.$cc]';
+}
+

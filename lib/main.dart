@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 
-import 'package:audio_service/audio_service.dart';import 'package:flutter/material.dart';
+import 'package:audio_service/audio_service.dart';import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 
 import 'core/app_prefs.dart';
+import 'core/jobs/notify.dart';
 import 'core/log.dart';
+import 'core/nav.dart';
 import 'core/theme.dart';
 import 'features/needle/needle_core.dart';
 import 'features/metadata/metadata_providers.dart';
@@ -26,6 +30,9 @@ import 'features/shell/shell.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await ArchLog.init();
+  // Shade notifications (Level 1, app alive): best-effort, never
+  // fatal. A dead notifier silences badges, never pulls.
+  await ArchNotify.init();
   // Needle core (Rust): best-effort at startup, never fatal. A dead
   // bridge disables downloads, never playback - verified by ping.
   await Needle.ensureReady();
@@ -41,6 +48,18 @@ Future<void> main() async {
   // cached BPM/key for crossfade planning, and the UI providers must
   // read the same cache (no duplicated disk state, no double writes).
   final meta = MetadataService();
+  // This phone suppresses logcat, which is how `flutter run` normally
+  // discovers the VM service — sessions hang at launch without it.
+  // Debug builds self-report the URI into arch.log instead, so hot
+  // reload can attach by URI.
+  if (kDebugMode) {
+    try {
+      final info = await developer.Service.getInfo();
+      if (info.serverUri != null) {
+        ArchLog.i('debug', 'vm service: ${info.serverUri}');
+      }
+    } catch (_) {}
+  }
   // Warm the musical disk cache before the first cache-only read:
   // cold reads otherwise report unknown until an unrelated
   // full-lane call loads it (an evening of analyses once looked
@@ -84,6 +103,7 @@ class ArchApp extends ConsumerWidget {
     return MaterialApp(
       title: 'Arch Player',
       debugShowCheckedModeBanner: false,
+      navigatorKey: Nav.key,
       theme: archTheme(),
       darkTheme: archDarkTheme(amoled: mode == AppThemeMode.amoled),
       themeMode: switch (mode) {

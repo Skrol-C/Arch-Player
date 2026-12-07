@@ -16,6 +16,7 @@ import '../library/data/library_repository.dart';
 import '../library/library_providers.dart';
 import '../metadata/metadata_providers.dart' show metadataServiceProvider;
 import 'audio_handler.dart';
+import 'play_source.dart';
 
 final audioHandlerProvider = Provider<ArchAudioHandler>((ref) {
   throw UnimplementedError(
@@ -430,6 +431,23 @@ final queueProvider = StreamProvider<List<Song>>((ref) {
   return handler.effectiveQueueStream.map(
     (items) => [for (final item in items) songFromItem(item, songs)],
   );
+});
+
+/// The playback context: the album, playlist or artist this queue was
+/// started from. Null for previews and an empty queue — nothing to name.
+final playSourceProvider = StreamProvider<PlaySource?>((ref) {
+  return PlaySources.changes;
+});
+
+/// Where the current track sits inside that context. Both numbers come
+/// from the queue the source owns, so they can never drift from what
+/// the queue sheet lists.
+final playPlaceProvider = Provider<({int index, int total})>((ref) {
+  final queue = ref.watch(queueProvider).value ?? const <Song>[];
+  final song = ref.watch(currentSongProvider).value;
+  if (song == null || queue.isEmpty) return (index: 0, total: 0);
+  final at = queue.indexWhere((s) => s.id == song.id);
+  return (index: at < 0 ? 0 : at + 1, total: queue.length);
 });
 
 /// Artwork palette for the current track, from bytes already held by

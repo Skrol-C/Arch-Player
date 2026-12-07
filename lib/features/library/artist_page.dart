@@ -31,6 +31,7 @@ import 'release_gallery.dart';
 import 'remote_album_page.dart';
 import 'song_row.dart';
 import '../shell/dock.dart';
+import '../player/play_source.dart';
 
 /// Artist page: SpotiFLAC anatomy in our skin - full-bleed hero melting
 /// into a full-bleed artist wash (Apple Music-style, no white page under
@@ -394,7 +395,7 @@ class _ArtistPageState extends ConsumerState<ArtistPage>
     for (final t in tracks) {
       queue.enqueue(
         title: t.title,
-        artist: widget.artistName,
+        artist: t.artist.trim().isNotEmpty ? t.artist : widget.artistName,
         album: t.albumTitle,
         art: t.coverUrl ?? '',
         isrc: '',
@@ -411,6 +412,47 @@ class _ArtistPageState extends ConsumerState<ArtistPage>
         SnackBar(content: Text('Queued $n — watch it in Needle')),
       );
     }
+  }
+}
+
+/// Collapsed toolbar identity: the true wordmark at bar height when
+/// the world has one, else the name in its assigned display voice.
+/// The bar sits on the page wash (not the photo), so ink text and
+/// no shadow. Logo failures fall through to the voice, never blank.
+class _CollapsedTitle extends StatelessWidget {
+  final String name;
+  final String? logoUrl;
+  const _CollapsedTitle({required this.name, this.logoUrl});
+
+  @override
+  Widget build(BuildContext context) {
+    if (logoUrl != null) {
+      return CachedNetworkImage(
+        imageUrl: logoUrl!,
+        height: 32,
+        fit: BoxFit.contain,
+        memCacheHeight: 96,
+        errorWidget: (_, _, _) => _voice(context),
+      );
+    }
+    return _voice(context);
+  }
+
+  Widget _voice(BuildContext context) {
+    final voice = artistVoiceOf(name);
+    return Text(
+      name,
+      textAlign: TextAlign.center,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: Theme.of(context).colorScheme.onSurface,
+        fontFamily: voice,
+        fontSize: 19,
+        fontWeight: FontWeight.w700,
+        letterSpacing: voiceSpacing(voice),
+      ),
+    );
   }
 }
 
@@ -496,7 +538,7 @@ class _HeroState extends State<_Hero> {
       leading: Padding(
         padding: const EdgeInsets.all(8),
         child: LiquidGlassLens(
-          style: ArchGlass.circle(radius: 24, amoled: isAmoledScheme(context)),
+          style: ArchGlass.circle(radius: 24, dark: isDarkGlass(context)),
           child: IconButton(
             onPressed: widget.onBack,
             icon: Icon(Icons.arrow_back,
@@ -569,22 +611,18 @@ class _HeroState extends State<_Hero> {
                   ),
                 ),
                 // Collapsed toolbar title fades in as the big name fades out.
+                // Same identity as the hero: the true wordmark when the
+                // world has one, else the name in its assigned voice.
+                // Never the generic fallback.
                 Positioned(
                   top: topPad + 12,
                   left: 64,
                   right: 64,
                   child: Opacity(
                     opacity: collapse,
-                    child: Text(
-                      name,
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onSurface,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    child: _CollapsedTitle(
+                      name: name,
+                      logoUrl: widget.logoUrl,
                     ),
                   ),
                 ),
@@ -814,7 +852,8 @@ class _ActionRow extends ConsumerWidget {
             await playAndOpen(
               ref,
               context,
-              () => handler.playSong(local.first, local),
+              () => handler.playSong(local.first, local,
+                    source: PlaySource.artist(local.first.artist)),
             );
           },
           child: Container(
@@ -1487,6 +1526,7 @@ class _PopularState extends ConsumerState<_Popular> {
                     for (final track in chunks[p])
                       _TopRow(
                         track: track,
+                        pageArtist: widget.artistName,
                         owned: _owned(track.title),
                         selected: widget.selecting
                             ? widget.isSelected(
@@ -1592,7 +1632,8 @@ class _PopularState extends ConsumerState<_Popular> {
       await playAndOpen(
         ref,
         context,
-        () => handler.playSong(owned, widget.local),
+        () => handler.playSong(owned, widget.local,
+            source: PlaySource.artist(widget.artistName)),
       );
       return;
     }
@@ -1635,9 +1676,14 @@ class _PopularState extends ConsumerState<_Popular> {
         () => handler.playPreview(
           uri: Uri.parse(url!),
           title: track.title,
-          artist: widget.local.isEmpty
-              ? widget.artistName
-              : widget.local.first.artist,
+          // Track's own credit first (collabs announce
+          // themselves); owned files keep their tags; the
+          // page artist is last resort, never a lie.
+          artist: track.artist.trim().isNotEmpty
+              ? track.artist
+              : widget.local.isEmpty
+                  ? widget.artistName
+                  : widget.local.first.artist,
           album: track.albumTitle,
           coverUrl: cover,
           previewId: -(track.rank + 1),
@@ -1675,7 +1721,9 @@ class _PopularState extends ConsumerState<_Popular> {
           MenuAction(
             icon: CupertinoIcons.music_note,
             label: track.title,
-            subtitle: widget.artistName,
+            subtitle: track.artist.trim().isNotEmpty
+                ? track.artist
+                : widget.artistName,
             value: 'none',
           ),
         ],
@@ -1698,7 +1746,9 @@ class _PopularState extends ConsumerState<_Popular> {
         break;
       case 'share':
         SharePlus.instance.share(
-          ShareParams(text: '${track.title} - ${widget.artistName}'),
+          ShareParams(
+              text:
+                  '${track.title} - ${track.artist.trim().isNotEmpty ? track.artist : widget.artistName}'),
         );
         break;
     }
@@ -1718,7 +1768,12 @@ class _PopularState extends ConsumerState<_Popular> {
       context,
       ref,
       title: track.title,
-      artist: widget.artistName,
+      // Hit-level credit when the lane carried it (collabs keep
+      // their names); page context otherwise. The pull resolves
+      // provider truth on top at land time.
+      artist: track.artist.trim().isNotEmpty
+          ? track.artist
+          : widget.artistName,
       album: track.albumTitle,
       art: track.coverUrl ?? '',
     );
@@ -1732,6 +1787,7 @@ class _PopularState extends ConsumerState<_Popular> {
 
 class _TopRow extends StatelessWidget {
   final TopTrack track;
+  final String pageArtist;
   final Song? owned;
   final bool? selected;
   final bool loading;
@@ -1743,6 +1799,7 @@ class _TopRow extends StatelessWidget {
 
   const _TopRow({
     required this.track,
+    required this.pageArtist,
     required this.owned,
     this.selected,
     this.loading = false,
@@ -1832,7 +1889,12 @@ class _TopRow extends StatelessWidget {
             ),
           Expanded(
             child: Text(
-              track.albumTitle,
+              // The track's own credit when it adds to the page
+              // (collabs name their names); otherwise the album,
+              // exactly as before.
+              track.creditLine(pageArtist).isNotEmpty
+                  ? track.creditLine(pageArtist)
+                  : track.albumTitle,
               maxLines: 1,
               style: TextStyle(color: scheme.onSurfaceVariant),
             ),

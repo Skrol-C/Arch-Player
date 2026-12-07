@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.2+3
+version: 1.1.0+4
 
 environment:
   sdk: ^3.13.2
@@ -44,6 +44,9 @@ dependencies:
   path_provider: ^2.1.6
   package_info_plus: ^10.2.2
   cached_network_image: ^4.0.4
+  # Already under cached_network_image; named directly so the art cache
+  # job can warm the exact store every image widget paints from.
+  flutter_cache_manager: ^3.4.5
   share_plus: ^13.3.1
   url_launcher: ^6.3.2
   file_picker: ^13.1.0
@@ -58,6 +61,7 @@ dependencies:
   webview_flutter: ^4.14.1
   ffmpeg_kit_flutter_new_audio: 2.5.7
   yaml: ^3.1.4
+  flutter_local_notifications: ^23.0.0
 
 dev_dependencies:
   flutter_test:
@@ -110,6 +114,8 @@ flutter:
     - assets/providers/amazon_music.svg
     - assets/providers/amazon_music.png
     - assets/providers/soundcloud.svg
+    # Genius wordmark (user-sourced SVG): annotation sheet brand tile.
+    - assets/providers/genius.svg
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

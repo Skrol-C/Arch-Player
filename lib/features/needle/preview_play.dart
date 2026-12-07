@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/log.dart';
+import '../metadata/metadata_service.dart';
 import '../player/play_guarded.dart';
 import '../player/player_providers.dart';
 import 'extensions.dart';
@@ -28,13 +31,25 @@ Future<void> playSearchPreview(
   if (url.isEmpty && providerId.isNotEmpty && trackId.isNotEmpty) {
     url = await _viaGetTrack(providerId, trackId) ?? '';
   }
+  if (url.isEmpty && title.trim().isNotEmpty) {
+    // Provider has no preview (Spotify killed official preview_urls
+    // outright, so no key-mapping can recover one): cross-provider
+    // fallback off title/artist before admitting defeat. Same lane
+    // the artist page previews ride, same strict-then-loose match.
+    try {
+      final fb = await MetadataService()
+          .trackPreviewFor(title: title, artist: artist, album: album)
+          .timeout(const Duration(seconds: 20));
+      url = fb?.preview ?? '';
+    } catch (_) {}
+  }
   if (url.isEmpty) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('No preview from $providerName')),
       );
     }
-    ArchLog.i('search', 'no preview url ($providerId:$trackId)');
+    ArchLog.i('search', 'no preview anywhere ($providerId:$trackId)');
     return;
   }
   final uri = Uri.tryParse(url);

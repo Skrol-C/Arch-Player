@@ -28,6 +28,7 @@ import 'artist_page.dart' show ArtistPage;
 import 'library_providers.dart';
 import 'library_search_page.dart';
 import 'song_row.dart' show fmtDuration;
+import '../player/play_source.dart';
 
 /// A provider album opened from discography hubs and the featured
 /// card: the actual place, not a dead grid. Deezer-backed
@@ -150,13 +151,19 @@ class _RemoteAlbumPageState extends ConsumerState<RemoteAlbumPage> {
     }
     final quality = ref.read(downloadQualityProvider);
     final queue = ref.read(downloadQueueProvider.notifier);
+    final batchId = queue.newBatchId();
     for (final t in missing) {
       queue.enqueue(
         title: t.title,
-        artist: t.artist.isEmpty ? widget.artistName : t.artist,
+        // The track's own credit wins (provider artist + contributors),
+        // then the album artist, then the page. Empty stays empty.
+        artist: t.credit.trim().isNotEmpty
+            ? t.credit.trim()
+            : widget.artistName,
         album: widget.albumTitle,
         art: cover,
         isrc: t.isrc,
+        batchId: batchId,
         providers: downloaders,
         quality: quality,
       );
@@ -434,7 +441,8 @@ class _RemoteBody extends ConsumerWidget {
         final handler = ref.read(audioHandlerProvider);
         final all = ref.read(songsProvider).value ?? [];
         await playAndOpen(
-            ref, context, () => handler.playSong(owned, all));
+            ref, context, () => handler.playSong(owned, all,
+              source: PlaySource.album(detail.title)));
         return;
       }
       await onPreview(t);
@@ -456,7 +464,7 @@ class _RemoteBody extends ConsumerWidget {
             padding: const EdgeInsets.all(8),
             child: LiquidGlassLens(
               style: ArchGlass.circle(
-                  radius: 24, amoled: isAmoledScheme(context)),
+                  radius: 24, dark: isDarkGlass(context)),
               child: IconButton(
                 onPressed: onBack,
                 icon: Icon(Icons.arrow_back,
@@ -469,7 +477,7 @@ class _RemoteBody extends ConsumerWidget {
               padding: const EdgeInsets.all(8),
               child: LiquidGlassLens(
                 style: ArchGlass.capsule(
-                    radius: 24, amoled: isAmoledScheme(context)),
+                    radius: 24, dark: isDarkGlass(context)),
                 child: IconButton(
                   onPressed: () {
                     SharePlus.instance.share(

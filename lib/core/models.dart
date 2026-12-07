@@ -75,10 +75,16 @@ class AlbumTrack {
   final String title;
   final int durationSecs;
 
+  /// The track's OWN credit ("A, B feat. C") when the lane carried
+  /// one. Empty = unknown; callers fall back to the album artist.
+  /// Identity rule everywhere: track > album > page.
+  final String artist;
+
   const AlbumTrack({
     required this.position,
     required this.title,
     this.durationSecs = 0,
+    this.artist = '',
   });
 }
 
@@ -345,6 +351,11 @@ class TrackMusicalInfo {
 
 /// A chart top-track from Deezer. [previewUrl] expires - fetched fresh per
 /// page open, never cached long-term. Everything else caches normally.
+///
+/// [artist] is the track's OWN credit ("A, B, C"): main artist plus
+/// featured contributors in provider order. Empty when the lane
+/// carried no names — callers fall back to the page artist.
+/// [contributors] keeps the split names for role-aware lanes.
 class TopTrack {
   final int rank;
   final String title;
@@ -352,6 +363,8 @@ class TopTrack {
   final String? coverUrl;
   final Duration duration;
   final String? previewUrl;
+  final String artist;
+  final List<String> contributors;
 
   const TopTrack({
     required this.rank,
@@ -360,7 +373,23 @@ class TopTrack {
     this.coverUrl,
     required this.duration,
     this.previewUrl,
+    this.artist = '',
+    this.contributors = const [],
   });
+
+  /// Display credit for an artist page: the track's own artists when
+  /// they add information beyond the page artist, else ''. Single-
+  /// artist rows keep their existing subtitle (album); collabs and
+  /// covers name their names.
+  String creditLine(String pageArtist) {
+    final credit = artist.trim();
+    if (credit.isEmpty) return '';
+    if (_sameName(credit, pageArtist)) return '';
+    return credit;
+  }
+
+  static bool _sameName(String a, String b) =>
+      a.trim().toLowerCase() == b.trim().toLowerCase();
 }
 
 /// Resolved lyrics for one track. [syncedLrc] is LRC text (from SYLT
@@ -368,7 +397,9 @@ class TopTrack {
 /// embedded -> LRCLib -> none. Never throws, never lies about source.
 /// [paxsenix] marks PaxSenIX-sourced lines (incl. Musixmatch):
 /// display + cache ONLY, never embedded into files (their terms).
-enum LyricSource { embedded, lrclib, paxsenix, none }
+/// [zarz] marks Zarz-LRC word-sync (Apple Music catalog):
+/// same display + cache terms as PaxSenIX.
+enum LyricSource { embedded, lrclib, paxsenix, zarz, none }
 
 class LyricDoc {
   final String? plain;
@@ -386,6 +417,15 @@ class LyricDoc {
   /// ONLY — no container holds word timings, so this never embeds.
   final String? wordTimings;
 
+  /// Translated lines as timestamped LRC, aligned line-for-line
+  /// with the main synced text. Display + cache ONLY, never
+  /// embedded. Shown per the translation display setting.
+  final String? translatedLrc;
+
+  /// BCP-47-ish language tag of [translatedLrc] (`en`, `es`, ...),
+  /// from the provider. Empty when unknown.
+  final String translationLang;
+
   const LyricDoc({
     this.plain,
     this.syncedLrc,
@@ -393,9 +433,13 @@ class LyricDoc {
     this.instrumental = false,
     this.picked = false,
     this.wordTimings,
+    this.translatedLrc,
+    this.translationLang = '',
   });
 
   bool get hasSynced => syncedLrc != null && syncedLrc!.trim().isNotEmpty;
   bool get hasPlain => plain != null && plain!.trim().isNotEmpty;
   bool get hasWords => wordTimings != null && wordTimings!.isNotEmpty;
+  bool get hasTranslation =>
+      translatedLrc != null && translatedLrc!.trim().isNotEmpty;
 }

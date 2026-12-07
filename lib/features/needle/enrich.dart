@@ -86,6 +86,10 @@ Future<PullMeta> gatherPullMeta({
   int durationSecs = 0,
   bool includeLyrics = true,
   bool includeCover = true,
+  // Provider-resolved credit ("A, B, C") from the pull envelope:
+  // adopted for display/tags, while lanes keep querying `artist`
+  // (single names hit catalogues best). Empty = no provider truth.
+  String resolvedArtist = '',
   // Doctor-only: resolve canonical title/artist/album from the
   // catalogues before running lanes, so a thin file (empty album,
   // casing drift) queries with the real identity instead of its
@@ -171,7 +175,9 @@ Future<PullMeta> gatherPullMeta({
   }
   return PullMeta(
     title: effTitle,
-    artist: effArtist,
+    // Adopted credit: provider-resolved names win; the queue
+    // artist (page context) is fallback, never blank-guess.
+    artist: resolvedArtist.trim().isNotEmpty ? resolvedArtist.trim() : effArtist,
     album: effAlbum,
     genres: genres,
     label: label,
