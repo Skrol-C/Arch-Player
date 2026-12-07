@@ -13,6 +13,8 @@ import '../needle/queue_store.dart';
 import '../needle/session_grant.dart';
 import '../needle/verify_sheet.dart';
 import '../shell/dock.dart';
+import 'analysis_job.dart';
+import 'art_cache.dart';
 import 'job_model.dart';
 import 'jobs_providers.dart';
 
@@ -31,9 +33,10 @@ class CatalogJobsSwitch extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
-    final pending = ref.watch(downloadQueueProvider).where((j) {
-      return j.state == QueueState.queued || j.state == QueueState.active;
-    }).length;
+    // The badge counts work, not just pulls: a portrait sweep or an
+    // analysis pass is running background work too, and a Jobs tab
+    // that reads zero while one is visibly working is a lie.
+    final pending = ref.watch(jobsProvider).where((j) => j.isRunning).length;
     Widget seg(String label, int i, {Widget? badge}) => Expanded(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -140,7 +143,7 @@ class CatalogJobsPage extends ConsumerWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           const SliverToBoxAdapter(child: SizedBox(height: 64)),
-          SliverToBoxAdapter(child: _header(context)),
+          SliverToBoxAdapter(child: _header(context, ref)),
           SliverToBoxAdapter(child: CatalogJobsSwitch(index: index, onTap: onTap)),
           if (jobs.isEmpty)
             SliverToBoxAdapter(child: _empty(context))
@@ -158,7 +161,37 @@ class CatalogJobsPage extends ConsumerWidget {
                 ),
             ],
             if (finished.isNotEmpty) ...[
-              SliverToBoxAdapter(child: _sectionLabel(context, 'Finished')),
+              SliverToBoxAdapter(
+                child: _sectionLabel(
+                  context,
+                  'Finished',
+                  trailing: finished.any((j) => j.state == JobState.done)
+                      ? TextButton(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            minimumSize: const Size(0, 28),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () {
+                            ref
+                                .read(downloadQueueProvider.notifier)
+                                .clearDone();
+                            ref.read(artCacheProvider.notifier).dismiss();
+                            ref.read(analysisJobProvider.notifier).dismiss();
+                          },
+                          child: const Text(
+                            'Clear',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: archPink,
+                            ),
+                          ),
+                        )
+                      : null,
+                ),
+              ),
               for (final job in finished)
                 SliverToBoxAdapter(
                   child: _JobCard(
@@ -224,9 +257,13 @@ class CatalogJobsPage extends ConsumerWidget {
     runQueue(container);
   }
 
-  Widget _header(BuildContext context) {
+  Widget _header(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final dark = isDarkGlass(context);
+    final art = ref.watch(artCacheProvider);
+    final artRunning = art.status == ArtCacheStatus.running;
+    final analysis = ref.watch(analysisJobProvider);
+    final analysisRunning = analysis.status == AnalysisStatus.running;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Row(
@@ -261,21 +298,70 @@ class CatalogJobsPage extends ConsumerWidget {
               ),
             ),
           ),
+          GestureDetector(
+            onTap: () {
+              final notifier = ref.read(artCacheProvider.notifier);
+              artRunning ? notifier.stop() : notifier.start(manual: true);
+            },
+            child: LiquidGlassLens(
+              style: ArchGlass.circle(radius: 22, dark: dark),
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: Icon(
+                    artRunning ? Icons.stop_rounded : Icons.brush_outlined,
+                    color: artRunning ? archPink : scheme.onSurface,
+                    size: 20,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          GestureDetector(
+            onTap: () {
+              final notifier = ref.read(analysisJobProvider.notifier);
+              analysisRunning ? notifier.stop() : notifier.start();
+            },
+            child: LiquidGlassLens(
+              style: ArchGlass.circle(radius: 22, dark: dark),
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: Icon(
+                    analysisRunning
+                        ? Icons.stop_rounded
+                        : Icons.graphic_eq_rounded,
+                    color: analysisRunning ? archPink : scheme.onSurface,
+                    size: 20,
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _sectionLabel(BuildContext context, String label) {
+  Widget _sectionLabel(BuildContext context, String label, {Widget? trailing}) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          ?trailing,        ],
       ),
     );
   }
@@ -388,7 +474,16 @@ class _JobCardState extends State<_JobCard> {
                         color: archPink,
                       ),
                     )
-                  else
+                  else ...[
+                    if (job.landedMs > 0 && !failed)
+                      Text(
+                        jobTimeLabel(job.landedMs),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    const SizedBox(width: 6),
                     Icon(
                       failed
                           ? Icons.error_outline_rounded
@@ -396,6 +491,7 @@ class _JobCardState extends State<_JobCard> {
                       size: 20,
                       color: failed ? scheme.onSurfaceVariant : archPink,
                     ),
+                  ],
                   if (job.isBatch && job.isRunning) ...[
                     const SizedBox(width: 4),
                     AnimatedRotation(

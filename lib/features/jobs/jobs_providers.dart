@@ -1,15 +1,129 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../needle/queue_store.dart';
+import 'analysis_job.dart';
+import 'art_cache.dart';
 import 'job_model.dart';
 
 /// Running and finished work, one list for the Jobs page.
-/// Downloads are the first adapter onto [JobItem]; art caching and
-/// analysis join here as their queues land, same shape.
+/// Downloads, the art cache and the analysis pass are all adapters
+/// onto [JobItem]; anything new joins here with the same shape.
 final jobsProvider = Provider<List<JobItem>>((ref) {
   final rows = ref.watch(downloadQueueProvider);
-  return _fromQueue(rows);
+  final art = ref.watch(artCacheProvider);
+  final analysis = ref.watch(analysisJobProvider);
+  return [
+    ..._fromQueue(rows),
+    if (art.visible) _fromArtCache(art),
+    if (analysis.visible) _fromAnalysis(analysis),
+  ];
 });
+
+/// The tempo/key pass as a job: real CPU per child, so it only ever
+/// runs when asked.
+JobItem _fromAnalysis(AnalysisRun run) {
+  final children = <JobChild>[
+    for (final c in run.recent)
+      JobChild(
+        id: 'analysis:${c.title}',
+        label: c.title,
+        detail: c.note,
+        progress: 1,
+        state: JobState.done,
+      ),
+    if (run.active != null)
+      JobChild(
+        id: 'analysis:${run.active!.title}',
+        label: run.active!.title,
+        detail: run.active!.note,
+        progress: 0.5,
+        state: JobState.active,
+      ),
+    if (run.status == AnalysisStatus.running && run.remaining > 0)
+      JobChild(
+        id: 'analysis:more',
+        label: '${run.remaining} more',
+        detail: 'queued',
+        state: JobState.queued,
+      ),
+  ];
+  return JobItem(
+    id: 'analysis',
+    kind: JobKind.analysis,
+    title: 'Automix analysis',
+    meta: [
+      'Music analysis',
+      '${run.done} of ${run.total}',
+      '${run.found} resolved',
+      if (run.note.isNotEmpty && run.status != AnalysisStatus.running) run.note,
+    ].join(' · '),
+    progress: run.progress,
+    state: switch (run.status) {
+      AnalysisStatus.running => JobState.active,
+      AnalysisStatus.done => JobState.done,
+      AnalysisStatus.idle => JobState.queued,
+    },
+    children: children,
+    landedMs: run.endedMs,
+  );
+}
+
+/// 8:30 pm, the one fact a finished row keeps.
+String jobTimeLabel(int epochMs) {
+  final t = DateTime.fromMillisecondsSinceEpoch(epochMs);
+  final hour = t.hour % 12 == 0 ? 12 : t.hour % 12;
+  final minute = t.minute.toString().padLeft(2, '0');
+  return '$hour:$minute ${t.hour < 12 ? 'am' : 'pm'}';
+}
+
+/// The portrait pass as a job: one child per artist, windowed so a
+/// library of hundreds stays a tree and not a scroll.
+JobItem _fromArtCache(ArtCacheRun run) {
+  final children = <JobChild>[
+    for (final c in run.recent)
+      JobChild(
+        id: 'art:${c.name}',
+        label: c.name,
+        detail: c.note,
+        progress: 1,
+        state: JobState.done,
+      ),
+    if (run.active != null)
+      JobChild(
+        id: 'art:${run.active!.name}',
+        label: run.active!.name,
+        detail: run.active!.note,
+        progress: 0.5,
+        state: JobState.active,
+      ),
+    if (run.status == ArtCacheStatus.running && run.remaining > 0)
+      JobChild(
+        id: 'art:more',
+        label: '${run.remaining} more',
+        detail: 'queued',
+        state: JobState.queued,
+      ),
+  ];
+  return JobItem(
+    id: 'art-cache',
+    kind: JobKind.art,
+    title: 'Artist portraits',
+    meta: [
+      'Art cache',
+      '${run.done} of ${run.total}',
+      if (run.failed > 0) '${run.failed} missed' else '${run.cached} cached',
+      if (run.note.isNotEmpty && run.status != ArtCacheStatus.running) run.note,
+    ].join(' · '),
+    progress: run.progress,
+    state: switch (run.status) {
+      ArtCacheStatus.running => JobState.active,
+      ArtCacheStatus.done => JobState.done,
+      ArtCacheStatus.idle => JobState.queued,
+    },
+    children: children,
+    landedMs: run.endedMs,
+  );
+}
 
 final _phaseLabel = {
   QueuePhase.resolving: 'Finding',
@@ -137,6 +251,7 @@ List<JobItem> _fromQueue(List<QueueJob> rows) {
         progress: _fractionOf(batch),
         state: state,
         children: const [],
+        landedMs: first.landedMs,
       ));
       continue;
     }
@@ -147,12 +262,18 @@ List<JobItem> _fromQueue(List<QueueJob> rows) {
       kind: JobKind.download,
       title: album,
       meta: state == JobState.active && active.isNotEmpty
-          ? '$done of ${batch.length} · ${active.first.title}'
+          ? (active.length > 1
+              ? '$done of ${batch.length} · ${active.length} pulling'
+              : '$done of ${batch.length} · ${active.first.title}')
           : '$done of ${batch.length} landed',
       art: first.art,
       progress: _fractionOf(batch),
       state: state,
       children: [for (final j in batch) _childOf(j)],
+      // A batch is finished when its last track lands.
+      landedMs: batch.map((j) => j.landedMs).reduce(
+            (a, b) => a > b ? a : b,
+          ),
     ));
   }
   return jobs;

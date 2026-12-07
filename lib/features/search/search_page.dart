@@ -25,6 +25,8 @@ import '../needle/needle_store.dart';
 import '../needle/preview_play.dart';
 import '../needle/download_sheet.dart';
 import '../needle/fly_to_needle.dart';
+import 'recent_deck.dart';
+import 'recent_searches.dart';
 import '../player/player_providers.dart';
 import '../player/play_guarded.dart';
 import '../needle/sandbox.dart';
@@ -33,6 +35,7 @@ import '../song/song_page.dart';
 import 'provider_marks.dart';
 import 'router.dart';
 import 'search_providers.dart';
+import '../player/play_source.dart';
 
 /// Search destination: finds and triggers, never manages.
 /// Frost-capsule bar (picker prefix, X suffix), icon pills, results
@@ -163,7 +166,38 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+    _recordSearch(q);
     unawaited(_probePreview());
+  }
+
+  /// Remember what was asked for, and what it looked like: the top hit
+  /// gives the card its face, its kind and its one-line note. No hit, no
+  /// picture - the card falls back to its type mark rather than borrow
+  /// something unrelated.
+  void _recordSearch(String q) {
+    final top = _hits.isEmpty ? null : _hits.first;
+    final note = top == null
+        ? ''
+        : [top.artists, top.album].where((s) => s.isNotEmpty).join(' · ');
+    unawaited(ref.read(recentSearchesProvider.notifier).add(RecentSearch(
+      query: q,
+      filter: ref.read(searchFilterProvider).name,
+      art: top?.art ?? '',
+      kind: top?.kind ?? '',
+      note: note,
+    )));
+  }
+
+  /// A deck card runs the same search it remembers, under the filter it
+  /// was filed with.
+  void _runRecent(RecentSearch entry) {
+    _controller.text = entry.query;
+    final filter = SearchFilter.values.firstWhere(
+      (f) => f.name == entry.filter,
+      orElse: () => SearchFilter.all,
+    );
+    ref.read(searchFilterProvider.notifier).state = filter;
+    _search();
   }
 
   Future<void> _searchUrl(String q) async {
@@ -673,6 +707,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       );
     }
     if (_hits.isEmpty && _direct == null) {
+      final recent = ref.watch(recentSearchesProvider);
+      final showRecent = recent.isNotEmpty && _controller.text.trim().isEmpty;
       return ListView(
         padding: const EdgeInsets.fromLTRB(24, 24, 24, 48),
         children: [
@@ -694,6 +730,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
                 height: 1.5),
           ),
+          if (showRecent) ...[
+            const SizedBox(height: 22),
+            RecentDeck(onRun: _runRecent),
+          ],
         ],
       );
     }
@@ -1301,7 +1341,7 @@ class _RowState extends ConsumerState<_Row> {
       await playAndOpen(
         ref,
         context,
-        () => handler.playSong(owned, [owned]),
+        () => handler.playSong(owned, [owned], source: PlaySource.search),
       );
       if (mounted) setState(() => _resolving = false);
       return;

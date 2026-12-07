@@ -20,6 +20,7 @@ import 'album_page.dart' show AlbumPage;
 import 'library_providers.dart';
 import 'remote_album_page.dart';
 import 'song_row.dart';
+import '../player/play_source.dart';
 
 /// One discography category as a real destination: washed hero with
 /// an art mosaic, title + count, Play-all-owned / Shuffle, then a
@@ -73,13 +74,15 @@ class _ReleaseGalleryState extends ConsumerState<ReleaseGallery> {
       await playAndOpen(
         ref,
         context,
-        () => handler.playShuffled(queue),
+        () => handler.playShuffled(queue,
+            source: PlaySource.artist(widget.artistName)),
       );
     } else {
       await playAndOpen(
         ref,
         context,
-        () => handler.playSong(queue.first, queue),
+        () => handler.playSong(queue.first, queue,
+            source: PlaySource.artist(widget.artistName)),
       );
     }
   }

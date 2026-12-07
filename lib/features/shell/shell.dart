@@ -10,11 +10,14 @@ import '../../core/log.dart';
 import '../../core/models.dart';
 import '../../core/nav.dart';
 import '../home/home_screen.dart';
+import '../jobs/art_cache.dart';
 import '../library/library_providers.dart';
 import '../library/library_screen.dart';
 import '../library/song_select.dart' show selectionActiveProvider;
 import '../metadata/metadata_providers.dart';
 import '../needle/needle_hub.dart';
+import '../needle/queue_runner.dart';
+import '../needle/queue_store.dart';
 import '../player/play_guarded.dart' show openPlayer;
 import '../search/search_page.dart';
 import '../player/player_providers.dart';
@@ -47,6 +50,12 @@ class Shell extends ConsumerWidget {
     ref.listen(playerOpenProvider, (_, open) {
       setKeepAwake(open);
     });
+    // Keep the art cache job alive from launch: portraits warm in the
+    // background so an artist page never waits on a face. Reading the
+    // notifier only instantiates it (its own library listener starts
+    // the pass); no screen needs to be open.
+    ref.read(artCacheProvider);
+    _resumeRestoredQueue(ref);
     return Scaffold(
       body: DockScrollReporter(
         child: Stack(
@@ -83,6 +92,30 @@ class Shell extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Resume pulls that the last session left half-done.
+///
+/// The queue survives a restart, but nothing used to kick the drain
+/// again: restored rows sat as "Queued" until the user happened to
+/// start another pull. One-shot per launch, and it waits for the
+/// persisted queue to be read, because a kick that ran first would
+/// see an empty queue and stop.
+bool _queueResumeTried = false;
+
+void _resumeRestoredQueue(WidgetRef ref) {
+  if (_queueResumeTried) return;
+  _queueResumeTried = true;
+  final container = ProviderScope.containerOf(ref.context, listen: false);
+  final queue = container.read(downloadQueueProvider.notifier);
+  queue.restored.then((_) {
+    final pending = container
+        .read(downloadQueueProvider)
+        .any((j) => j.state == QueueState.queued);
+    if (!pending) return;
+    ArchLog.i('queue', 'resuming restored pulls');
+    runQueue(container);
+  });
 }
 
 /// Automix lane probe: cache-only BPM/key verdict for the new

@@ -29,6 +29,7 @@ import 'playlist_cover.dart'
 import 'playlists_providers.dart';
 import 'song_row.dart';
 import 'song_select.dart';
+import '../player/play_source.dart';
 
 /// Playlist detail (WA0077 / WA0079 grammar): full-bleed gradient
 /// wash hero, glass back + glass actions, centered title / owner /
@@ -97,8 +98,18 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     await playAndOpen(
       ref,
       context,
-      () => handler.playSong(song, queue),
+      () => handler.playSong(song, queue,
+          source: PlaySource.playlist(_playlistName)),
     );
+  }
+
+  /// The playlist's own name, resolved from the id this page carries:
+  /// it is what the player names while this queue is playing.
+  String get _playlistName {
+    for (final p in ref.read(playlistsProvider)) {
+      if (p.id == widget.playlistId) return p.name;
+    }
+    return '';
   }
 
   @override
@@ -254,6 +265,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                                     _PlaylistRow(
                                       song: s,
                                       queue: members,
+                                      source: PlaySource.playlist(playlist.name),
                                       starred: playlist.isSystem,
                                       selected: selecting
                                           ? _sel.ids.contains(s.id)
@@ -844,13 +856,15 @@ class _Controls extends ConsumerWidget {
         await playAndOpen(
           ref,
           context,
-          () => handler.playShuffled(members),
+          () => handler.playShuffled(members,
+            source: PlaySource.playlist(playlist.name)),
         );
       } else {
         await playAndOpen(
           ref,
           context,
-          () => handler.playSong(members.first, members),
+          () => handler.playSong(members.first, members,
+            source: PlaySource.playlist(playlist.name)),
         );
       }
     }
@@ -1050,6 +1064,9 @@ class _PlaylistRow extends ConsumerWidget {
   final VoidCallback? onSelectTap;
   final VoidCallback? onHold;
 
+  /// The page's playlist source, so a row tap names the same place.
+  final PlaySource? source;
+
   const _PlaylistRow({
     required this.song,
     required this.queue,
@@ -1059,6 +1076,7 @@ class _PlaylistRow extends ConsumerWidget {
     this.selected,
     this.onSelectTap,
     this.onHold,
+    this.source,
   });
 
   @override
@@ -1068,7 +1086,7 @@ class _PlaylistRow extends ConsumerWidget {
       await playAndOpen(
         ref,
         context,
-        () => handler.playSong(song, queue),
+        () => handler.playSong(song, queue, source: source),
       );
     }
 

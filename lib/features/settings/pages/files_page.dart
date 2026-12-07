@@ -4,8 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/log.dart';
+import '../../../core/theme.dart';
 import '../../library/library_providers.dart';
+import '../../jobs/art_cache.dart';
 import '../../needle/needle_store.dart';
+import '../widgets/arch_switch.dart';
 import '../widgets/setting_bits.dart';
 
 /// Files: every storage location in one place. Music folders use the
@@ -23,6 +26,8 @@ class FilesPage extends ConsumerWidget {
     final songs = ref.watch(songsProvider).value ?? [];
     final needleRoot = ref.watch(needleRootProvider);
     final dlDir = ref.watch(downloadDirProvider);
+    final lanes = ref.watch(downloadLanesProvider);
+    final portraits = ref.watch(artCacheAutoProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('Files')),
       body: ListView(
@@ -73,6 +78,61 @@ class FilesPage extends ConsumerWidget {
                     : dlDir,
                 onTap: () => _pickDlDir(context, ref),
               ),
+              SettingRow(
+                icon: Icons.swap_vert_rounded,
+                title: 'Pulls at once',
+                subtitle: lanes <= 1
+                    ? 'Off, one pull at a time'
+                    : 'On, ${_laneWord(lanes)}, the queue fills every lane',
+                trailing: Text(
+                  '$lanes',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                onTap: () => _pickLanes(context, ref, lanes),
+              ),
+              ListTile(
+                leading: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.brush_outlined,
+                    color: archPink,
+                  ),
+                ),
+                title: const Text(
+                  'Artist portraits',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  portraits
+                      ? 'On, portraits cache in the background'
+                      : 'Off, only when you start it in Jobs',
+                  maxLines: 2,
+                  style: TextStyle(
+                    color:
+                        Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontSize: 13,
+                  ),
+                ),
+                trailing: ArchSwitch(
+                  value: portraits,
+                  onChanged: (v) =>
+                      ref.read(artCacheAutoProvider.notifier).set(v),
+                ),
+                onTap: () => ref
+                    .read(artCacheAutoProvider.notifier)
+                    .set(!portraits),
+              ),
             ],
           ),
           Padding(
@@ -114,6 +174,55 @@ class FilesPage extends ConsumerWidget {
         );
       }
     }
+  }
+
+  static String _laneWord(int n) => switch (n) {
+        2 => 'two at a time',
+        3 => 'three at a time',
+        4 => 'four at a time',
+        _ => '$n at a time',
+      };
+
+  Future<void> _pickLanes(
+    BuildContext context,
+    WidgetRef ref,
+    int current,
+  ) async {
+    HapticFeedback.selectionClick();
+    final next = await showDialog<int>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Pulls at once'),
+        children: [
+          for (var i = DownloadLanesNotifier.min;
+              i <= DownloadLanesNotifier.max;
+              i++)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(ctx).pop(i),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      i == 1 ? 'One at a time' : _laneWord(i),
+                      style: TextStyle(
+                        fontWeight:
+                            i == current ? FontWeight.w700 : FontWeight.w500,
+                        color: i == current ? archPink : null,
+                      ),
+                    ),
+                  ),
+                  if (i == current)
+                    const Icon(Icons.check_rounded,
+                        size: 18, color: archPink),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (next == null) return;
+    await ref.read(downloadLanesProvider.notifier).set(next);
+    ArchLog.i('settings', 'download lanes: $next');
   }
 
   Future<void> _pickDlDir(BuildContext context, WidgetRef ref) async {

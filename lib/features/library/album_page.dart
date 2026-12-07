@@ -34,15 +34,19 @@ import '../discogs/label_page.dart';
 import 'song_row.dart';
 import 'song_select.dart';
 import 'artist_hub_page.dart';
+import '../player/play_source.dart';
 
 Future<void> _tapToPlay(
   WidgetRef ref,
   BuildContext context,
   Song song,
   List<Song> queue,
+  String albumTitle,
 ) async {
   final handler = ref.read(audioHandlerProvider);
-  await playAndOpen(ref, context, () => handler.playSong(song, queue));
+  await playAndOpen(ref, context,
+      () => handler.playSong(song, queue,
+          source: PlaySource.album(albumTitle)));
 }
 
 class _DisplayTrack {
@@ -277,7 +281,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
       _toggleOwned(song);
       return;
     }
-    await _tapToPlay(ref, context, song, queue);
+    await _tapToPlay(ref, context, song, queue, widget.album.title);
   }
 
   List<Song> _orderedOwned(List<_DisplayTrack> display) =>

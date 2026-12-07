@@ -14,9 +14,25 @@ import '../log.dart';
 abstract final class JobArt {
   static const _dirName = 'arch_job_art';
 
+  /// One fetch per job id + art ref. Lanes run several tracks of the
+  /// same album at once and they share the batch's art target, so
+  /// without this two lanes would write the same file concurrently
+  /// and the shade could read it half-written.
+  static final Map<String, Future<String?>> _inflight = {};
+
   /// Resolve `art` to a local path, or null when there is nothing
   /// usable. Never throws.
-  static Future<String?> resolve(String art, String jobId) async {
+  static Future<String?> resolve(String art, String jobId) {
+    final key = '$jobId\u0000$art';
+    final run = _inflight[key];
+    if (run != null) return run;
+    final fut = _resolve(art, jobId);
+    _inflight[key] = fut;
+    fut.whenComplete(() => _inflight.remove(key));
+    return fut;
+  }
+
+  static Future<String?> _resolve(String art, String jobId) async {
     try {
       final ref = art.trim();
       if (ref.isEmpty) return null;

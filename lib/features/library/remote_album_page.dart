@@ -28,6 +28,7 @@ import 'artist_page.dart' show ArtistPage;
 import 'library_providers.dart';
 import 'library_search_page.dart';
 import 'song_row.dart' show fmtDuration;
+import '../player/play_source.dart';
 
 /// A provider album opened from discography hubs and the featured
 /// card: the actual place, not a dead grid. Deezer-backed
@@ -440,7 +441,8 @@ class _RemoteBody extends ConsumerWidget {
         final handler = ref.read(audioHandlerProvider);
         final all = ref.read(songsProvider).value ?? [];
         await playAndOpen(
-            ref, context, () => handler.playSong(owned, all));
+            ref, context, () => handler.playSong(owned, all,
+              source: PlaySource.album(detail.title)));
         return;
       }
       await onPreview(t);

@@ -48,6 +48,10 @@ class JobItem {
   final JobState state;
   final List<JobChild> children;
 
+  /// When the work finished, epoch ms (0 while unfinished). A finished
+  /// row carries the time instead of a progress bar.
+  final int landedMs;
+
   const JobItem({
     required this.id,
     required this.kind,
@@ -57,6 +61,7 @@ class JobItem {
     this.progress = 0,
     this.state = JobState.queued,
     this.children = const [],
+    this.landedMs = 0,
   });
 
   bool get isRunning =>

@@ -25,6 +25,7 @@ import '../profile/profile_screen.dart';
 import '../shell/dock.dart';
 import 'cover_color.dart';
 import 'home_feed.dart';
+import '../player/play_source.dart';
 
 /// Home: greeting + cover-first rails. Local rails (recently played,
 /// top artists) lead; extension home feeds follow, one rail per
@@ -382,7 +383,7 @@ class HomeScreen extends ConsumerWidget {
         for (final f in rail.items)
           if (f.song != null) f.song!,
       ];
-      await playAndOpen(ref, context, () => handler.playSong(item.song!, queue));
+      await playAndOpen(ref, context, () => handler.playSong(item.song!, queue, source: PlaySource.home));
       return;
     }
     if (item.type == 'artist' && item.name.isNotEmpty) {
@@ -529,7 +530,7 @@ class _DeckState extends ConsumerState<_Deck> {
     HapticFeedback.mediumImpact();
     final handler = ref.read(audioHandlerProvider);
     await playAndOpen(
-        ref, context, () => handler.playSong(songs[index], songs));
+        ref, context, () => handler.playSong(songs[index], songs, source: PlaySource.home));
   }
 
   @override
@@ -726,7 +727,7 @@ class _JumpPagesState extends ConsumerState<_JumpPages> {
   Future<void> _play(Song song, List<Song> queue) async {
     HapticFeedback.mediumImpact();
     final handler = ref.read(audioHandlerProvider);
-    await playAndOpen(ref, context, () => handler.playSong(song, queue));
+    await playAndOpen(ref, context, () => handler.playSong(song, queue, source: PlaySource.home));
   }
 
   @override

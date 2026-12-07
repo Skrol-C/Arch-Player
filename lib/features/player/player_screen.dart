@@ -27,6 +27,7 @@ import 'format_marks.dart';
 import 'morph_icon.dart';
 import 'play_guarded.dart';
 import 'player_providers.dart';
+import 'source_line.dart';
 import 'track_menu.dart';
 import 'current_art.dart';
 import '../song/song_page.dart';
@@ -1104,6 +1105,7 @@ class _DragHeroState extends ConsumerState<_DragHero>
                               ],
                             ),
                           ),
+                          const SourceLine(),
                         ],
                       ),
                     ),

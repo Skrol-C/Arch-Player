@@ -44,6 +44,9 @@ dependencies:
   path_provider: ^2.1.6
   package_info_plus: ^10.2.2
   cached_network_image: ^4.0.4
+  # Already under cached_network_image; named directly so the art cache
+  # job can warm the exact store every image widget paints from.
+  flutter_cache_manager: ^3.4.5
   share_plus: ^13.3.1
   url_launcher: ^6.3.2
   file_picker: ^13.1.0

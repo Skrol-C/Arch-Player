@@ -152,7 +152,54 @@ class _AlbumGroupState extends ConsumerState<_AlbumGroup> {
       widget.jobs.where((j) => j.state == QueueState.done).length;
   int get _failed =>
       widget.jobs.where((j) => j.state == QueueState.failed).length;
+  int get _pulling =>
+      widget.jobs.where((j) => j.state == QueueState.active).length;
   bool get _complete => _done >= widget.jobs.length;
+
+  /// Still up for grabs: a batch can be paused as a whole, and any
+  /// paused row is what Resume means. A batch can sit mixed (one
+  /// track pulling, the rest held) and the control must still offer
+  /// Resume, or pausing mid-pull would leave no way back.
+  int get _paused =>
+      widget.jobs.where((j) => j.state == QueueState.paused).length;
+  bool get _resumable => _paused > 0;
+
+  void _togglePause() {
+    final pause = !_resumable;
+    ref
+        .read(downloadQueueProvider.notifier)
+        .setBatchPaused(widget.batchId, pause);
+    if (!pause) {
+      runQueue(ProviderScope.containerOf(context, listen: false));
+    }
+  }
+
+  /// Whole-batch cancel, behind one dialog: a long press removing
+  /// sixteen rows with no way back is not a gesture, it is a trap.
+  Future<void> _cancelBatch() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cancel this pull?'),
+        content: Text(
+          '${widget.jobs.length} tracks leave the queue. Anything already '
+          'landed stays in the library.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Keep'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Cancel pull'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    ref.read(downloadQueueProvider.notifier).cancelBatch(widget.batchId);
+  }
 
   double get _fraction {
     if (widget.jobs.isEmpty) return 0;
@@ -186,6 +233,7 @@ class _AlbumGroupState extends ConsumerState<_AlbumGroup> {
           InkWell(
             borderRadius: BorderRadius.circular(20),
             onTap: () => setState(() => _expanded = !_expanded),
+            onLongPress: _complete ? null : _cancelBatch,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(10, 10, 8, 10),
               child: Row(
@@ -219,12 +267,13 @@ class _AlbumGroupState extends ConsumerState<_AlbumGroup> {
                           ),
                         ),
                         const SizedBox(height: 2),
-                        Text(
+                         Text(
                           _complete
                               ? (_failed == 0
                                   ? '${widget.jobs.length} of ${widget.jobs.length} landed'
                                   : '$_landed of ${widget.jobs.length} landed, $_failed failed')
-                              : '$_done of ${widget.jobs.length} · ${first.artist}',
+                              : '$_done of ${widget.jobs.length} · '
+                                  '${_pulling > 1 ? '$_pulling pulling' : first.artist}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -251,6 +300,20 @@ class _AlbumGroupState extends ConsumerState<_AlbumGroup> {
                     ),
                   ),
                   const SizedBox(width: 6),
+                  if (!_complete)
+                    IconButton(
+                      tooltip: _resumable ? 'Resume pull' : 'Pause pull',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _togglePause,
+                      icon: Icon(
+                        _resumable
+                            ? Icons.play_arrow_rounded
+                            : Icons.pause_rounded,
+                        color: _resumable
+                            ? archPink
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
                   if (_complete)
                     Icon(
                       _failed == 0
@@ -412,6 +475,9 @@ class _JobRow extends ConsumerWidget {
           ],
         ),
         trailing: _trailing(context, ref, queue),
+        // Long press is the fast path out: the same cancel the row's
+        // button offers, without hunting for the button.
+        onLongPress: () => queue.cancel(job.id),
         ),
       ),
     );
@@ -542,7 +608,12 @@ class _JobRow extends ConsumerWidget {
           children: [
             IconButton(
               tooltip: 'Resume',
-              onPressed: () => queue.setPaused(job.id, false),
+              onPressed: () {
+                queue.setPaused(job.id, false);
+                // Nothing else kicks the drain when a row is merely
+                // unpaused, so the hub does it here.
+                runQueue(ProviderScope.containerOf(context, listen: false));
+              },
               icon: const Icon(Icons.play_arrow_rounded, color: archPink),
             ),
             IconButton(

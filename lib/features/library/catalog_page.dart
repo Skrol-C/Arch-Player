@@ -23,6 +23,7 @@ import '../player/player_providers.dart';
 import '../player/track_menu.dart' show MenuAction;
 import '../shell/dock.dart';
 import '../shell/morph_menu.dart' show showMorphMenu;
+import '../player/play_source.dart';
 
 /// Catalog: everything Needle has pulled, read from disk.
 ///
@@ -102,7 +103,8 @@ class _CatalogPageState extends ConsumerState<CatalogPage> {
     await playAndOpen(
       ref,
       context,
-      () => handler.playSong(song, songs.isEmpty ? [song] : songs),
+      () => handler.playSong(song, songs.isEmpty ? [song] : songs,
+          source: PlaySource.catalog),
     );
   }
 

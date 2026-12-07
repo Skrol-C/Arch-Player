@@ -19,6 +19,7 @@ import '../shell/dock.dart';
 import 'artist_page.dart';
 import 'library_providers.dart';
 import 'song_row.dart';
+import '../player/play_source.dart';
 
 /// Remote collection page: one provider album or playlist, resolved
 /// live through the owning extension. Owned tracks play the file,
@@ -194,7 +195,8 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
       await playAndOpen(
         ref,
         context,
-        () => handler.playSong(owned.first, owned),
+        () => handler.playSong(owned.first, owned,
+          source: PlaySource.playlist(widget.name)),
       );
       return;
     }

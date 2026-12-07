@@ -45,6 +45,11 @@ class QueueJob {
   final double progress;
   final String? error;
 
+  /// When the pull landed (epoch ms, 0 while unfinished). The Jobs
+  /// page dates a finished row with it; the design collapses finished
+  /// work to one line whose only fact is the time.
+  final int landedMs;
+
   const QueueJob({
     required this.id,
     required this.title,
@@ -61,6 +66,7 @@ class QueueJob {
     this.phase = QueuePhase.resolving,
     this.progress = 0,
     this.error,
+    this.landedMs = 0,
   });
 
   String get providerId =>
@@ -74,6 +80,7 @@ class QueueJob {
     QueuePhase? phase,
     double? progress,
     String? error,
+    int? landedMs,
   }) =>
       QueueJob(
         id: id,
@@ -91,6 +98,7 @@ class QueueJob {
         phase: phase ?? this.phase,
         progress: progress ?? this.progress,
         error: error,
+        landedMs: landedMs ?? this.landedMs,
       );
 
   Map<String, dynamic> toJson() => {
@@ -111,6 +119,7 @@ class QueueJob {
         'phase': phase.name,
         'progress': progress,
         'error': error,
+        if (landedMs > 0) 'landedMs': landedMs,
       };
 
   /// Lenient decode: a corrupt row decodes to null and is skipped,
@@ -153,6 +162,7 @@ class QueueJob {
             QueuePhase.resolving,
         progress: (e['progress'] as num?)?.toDouble() ?? 0,
         error: e['error'] as String?,
+        landedMs: (e['landedMs'] as num?)?.toInt() ?? 0,
       );
     } catch (_) {
       return null;
@@ -173,6 +183,12 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
   static const _persistKey = 'arch.queue';
   static const _persistCap = 100;
   DateTime _lastSave = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Fires once the persisted queue has been read (or proven absent).
+  /// Boot-time resume has to wait for it: the restore is async and a
+  /// kick that ran first would see an empty queue and stop.
+  final Completer<void> _restored = Completer<void>();
+  Future<void> get restored => _restored.future;
 
   // Progress coalescing: pulls tick far faster than any UI needs, and
   // every tick rebuilds every watcher (the Jobs tree included). State,
@@ -204,16 +220,32 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
           ?QueueJob.fromJson(e),
       ].take(_persistCap).toList();
       if (restored.isNotEmpty) {
-        state = restored;
+        // Merge, never replace: a pull enqueued in the window between
+        // build and this read would otherwise be wiped by the restore
+        // that was already in flight. Restored rows are the older
+        // ones, so they keep their place at the front.
+        final restoredIds = {for (final j in restored) j.id};
+        state = [
+          ...restored,
+          for (final j in state)
+            if (!restoredIds.contains(j.id)) j,
+        ];
         ArchLog.i('queue', 'restored ${restored.length} jobs');
       }
     } catch (e) {
       ArchLog.w('queue', 'restore failed: $e');
+    } finally {
+      if (!_restored.isCompleted) _restored.complete();
     }
   }
 
   Future<void> _save() async {
     try {
+      // A save that lands before the restore read would serialize the
+      // rows enqueued this session over the persisted queue and erase
+      // everything still waiting there. Wait for the read, then write
+      // the merged state.
+      if (!_restored.isCompleted) await _restored.future;
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_persistKey,
           jsonEncode([for (final j in state.take(_persistCap)) j.toJson()]));
@@ -310,11 +342,19 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
       double? progress,
       String? error,
       int? attempt,
+      int? landedMs,
       bool clearError = false}) {
     QueueJob? before;
     for (final j in this.state) {
       if (j.id == id) before = j;
     }
+    // Landing stamps its own time; nothing else needs to know it.
+    final stamp = landedMs ??
+        (state == QueueState.done &&
+                before != null &&
+                before.state != QueueState.done
+            ? DateTime.now().millisecondsSinceEpoch
+            : null);
     final next = [
       for (final j in this.state)
         if (j.id == id)
@@ -324,6 +364,7 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
             progress: progress,
             error: clearError ? null : (error ?? j.error),
             attempt: attempt,
+            landedMs: stamp,
           )
         else
           j,
@@ -390,21 +431,49 @@ class DownloadQueueNotifier extends Notifier<List<QueueJob>> {
     _save();
   }
 
+  /// Pause or resume every unfinished row of one batch. Rows already
+  /// pulling finish that phase (an extension call cannot be aborted
+  /// mid-flight); the rest hold until resumed.
+  void setBatchPaused(String batchId, bool paused) {
+    for (final j in state) {
+      if (j.batchId != batchId) continue;
+      if (paused) {
+        if (j.state == QueueState.queued) {
+          update(j.id, state: QueueState.paused);
+        }
+      } else if (j.state == QueueState.paused) {
+        update(j.id, state: QueueState.queued);
+      }
+    }
+    _save();
+  }
+
+  /// Drop every row of one batch, the in-flight track included: its
+  /// pull still finishes and lands, but nothing else starts.
+  void cancelBatch(String batchId) {
+    final before = state.length;
+    state = state.where((j) => j.batchId != batchId).toList();
+    ArchLog.i('queue', 'cancelled batch $batchId (${before - state.length})');
+    _save();
+  }
+
   void retry(String id) {
     update(id,
         state: QueueState.queued,
         phase: QueuePhase.resolving,
         progress: 0,
         attempt: 0,
+        landedMs: 0,
         clearError: true);
     _save();
   }
 
+  /// Drop landed rows. Failures stay: they still carry a Retry or a
+  /// Verify, and clearing those would hide the only way back.
   void clearDone() {
-    state = state
-        .where((j) =>
-            j.state != QueueState.done && j.state != QueueState.failed)
-        .toList();
+    final before = state.length;
+    state = [for (final j in state) if (j.state != QueueState.done) j];
+    ArchLog.i('queue', 'cleared ${before - state.length} landed rows');
     _save();
   }
 

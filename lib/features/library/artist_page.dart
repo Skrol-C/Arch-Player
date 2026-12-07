@@ -31,6 +31,7 @@ import 'release_gallery.dart';
 import 'remote_album_page.dart';
 import 'song_row.dart';
 import '../shell/dock.dart';
+import '../player/play_source.dart';
 
 /// Artist page: SpotiFLAC anatomy in our skin - full-bleed hero melting
 /// into a full-bleed artist wash (Apple Music-style, no white page under
@@ -851,7 +852,8 @@ class _ActionRow extends ConsumerWidget {
             await playAndOpen(
               ref,
               context,
-              () => handler.playSong(local.first, local),
+              () => handler.playSong(local.first, local,
+                    source: PlaySource.artist(local.first.artist)),
             );
           },
           child: Container(
@@ -1630,7 +1632,8 @@ class _PopularState extends ConsumerState<_Popular> {
       await playAndOpen(
         ref,
         context,
-        () => handler.playSong(owned, widget.local),
+        () => handler.playSong(owned, widget.local,
+            source: PlaySource.artist(widget.artistName)),
       );
       return;
     }

@@ -16,6 +16,7 @@ import 'artist_portrait.dart';
 import 'library_chrome.dart';
 import 'library_providers.dart';
 import 'song_row.dart';
+import '../player/play_source.dart';
 
 /// Library search: the pill search's shape without providers. One
 /// entry point (the library header), grouped results like Search,
@@ -374,7 +375,7 @@ class _LibrarySearchPageState extends ConsumerState<LibrarySearchPage> {
   ) async {
     HapticFeedback.mediumImpact();
     final handler = ref.read(audioHandlerProvider);
-    await playAndOpen(ref, context, () => handler.playSong(song, queue));
+    await playAndOpen(ref, context, () => handler.playSong(song, queue, source: PlaySource.search));
   }
 
   /// Artists matching the query, most-played first. Split-aware:

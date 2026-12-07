@@ -18,6 +18,7 @@ import 'data/history_store.dart';
 import 'library_chrome.dart';
 import 'library_providers.dart';
 import 'song_row.dart';
+import '../player/play_source.dart';
 
 /// Artists: circular portraits, searchable A–Z, grid or list. Tapping
 /// an artist opens the shallow hub (WA0010 grammar): portrait, name,
@@ -535,7 +536,7 @@ class _ArtistFanSheet extends ConsumerWidget {
     HapticFeedback.mediumImpact();
     Navigator.of(context).maybePop();
     final handler = ref.read(audioHandlerProvider);
-    await playAndOpen(ref, context, () => handler.playSong(songs[i], songs));
+    await playAndOpen(ref, context, () => handler.playSong(songs[i], songs, source: PlaySource.library));
   }
 }
 

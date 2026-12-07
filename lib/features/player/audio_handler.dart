@@ -14,6 +14,7 @@ import '../../core/art_scale.dart';
 import '../../core/log.dart';
 import '../../core/models.dart';
 import '../automix/automix_engine.dart';
+import 'play_source.dart';
 import '../automix/harmonic_order.dart' as ho;
 import '../automix/baked_blend.dart';
 import '../automix/crossfade.dart';
@@ -784,10 +785,11 @@ class ArchAudioHandler extends BaseAudioHandler {
   /// Shuffled tap: sources always land in true order; the engine owns
   /// the permutation and the start is a random index. One sequential
   /// path — no Dart pre-shuffle, no concurrent toggle race.
-  Future<void> playShuffled(List<Song> ordered) async {
+  Future<void> playShuffled(List<Song> ordered, {PlaySource? source}) async {
     if (ordered.isEmpty) return;
     final start = Random().nextInt(ordered.length);
-    await playSong(ordered[start], ordered, shuffleAfterLoad: true);
+    await playSong(ordered[start], ordered,
+        shuffleAfterLoad: true, source: source);
   }
 
   Future<void> setQueueSongs(List<Song> songs, {int startIndex = 0}) async {
@@ -811,6 +813,7 @@ class ArchAudioHandler extends BaseAudioHandler {
     Song song,
     List<Song> context, {
     bool shuffleAfterLoad = false,
+    PlaySource? source,
   }) async {
     // Automix: a tap hands transport back to the playlist long enough
     // to rebuild the queue, then the engine takes over at the new
@@ -830,7 +833,8 @@ class ArchAudioHandler extends BaseAudioHandler {
       await _teardownEngine(resume: false);
     }
     try {
-      await _playSongImpl(song, context, shuffleAfterLoad: shuffleAfterLoad);
+      await _playSongImpl(song, context,
+          shuffleAfterLoad: shuffleAfterLoad, source: source);
     } finally {
       if (wasEngine && _automixOn && _songs.isNotEmpty) {
         final idx = (_player.currentIndex ?? 0).clamp(0, _songs.length - 1);
@@ -843,6 +847,7 @@ class ArchAudioHandler extends BaseAudioHandler {
     Song song,
     List<Song> context, {
     bool shuffleAfterLoad = false,
+    PlaySource? source,
   }) async {
     final now = DateTime.now();
     if (now.difference(_lastTap).inMilliseconds < 400) {
@@ -850,6 +855,8 @@ class ArchAudioHandler extends BaseAudioHandler {
       return;
     }
     _lastTap = now;
+    // The tap is real: this is the context the player will name.
+    PlaySources.set(source);
     // Newest tap wins: an in-flight older call bails at its next
     // checkpoint instead of landing late and reading as an auto-skip.
     final gen = ++_playGen;
@@ -1240,6 +1247,7 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
     _busy = true;
     try {
       ArchLog.i('player', 'preview title=$title');
+      PlaySources.set(null);
       final item = MediaItem(
         id: uri.toString(),
         title: title,
@@ -2356,6 +2364,7 @@ Future<void> _attachArtFile(Song song, {bool retry = true}) async {
     _songs = [];
     _emitQueue([]);
     mediaItem.value = null;
+    PlaySources.set(null);
     cancelSleep();
     ArchLog.i('player', 'queue cleared');
   }

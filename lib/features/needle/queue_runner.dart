@@ -13,10 +13,15 @@ import 'pull.dart';
 import 'queue_store.dart';
 import 'sandbox.dart';
 
-/// Queue runner: executes queued jobs sequentially through
-/// pullTrack with phase progress. Failures fall through the
-/// job's ordered providers (smart router) before surfacing.
-/// One runner at a time; enqueue/retry/unpause kick it.
+/// Queue runner: executes queued jobs through pullTrack with phase
+/// progress, several at a time. Failures fall through the job's
+/// ordered providers (smart router) before surfacing.
+///
+/// Lanes (see [downloadLanesProvider]): one scheduler owns N workers,
+/// each of which claims the next queued row and runs it to a verdict.
+/// Every extension call builds its own QuickJS runtime, so parallel
+/// pulls into one provider are safe; the lane count exists because
+/// they all share one radio. One lane is the old serial behaviour.
 ///
 /// Takes a [ProviderContainer], never a WidgetRef: the pull
 /// awaits for many seconds, and touching a widget-owned ref
@@ -31,45 +36,150 @@ import 'sandbox.dart';
 /// search, then retries.
 bool _running = false;
 
+/// Landed/failed across a drain, shared by every lane.
+class _Tally {
+  int landed = 0;
+  int failed = 0;
+}
+
 Future<void> runQueue(ProviderContainer container) async {
   if (_running) return;
   _running = true;
-  var landed = 0;
-  var failed = 0;
+  final tally = _Tally();
   try {
-    final result = await _drain(container);
-    landed = result.landed;
-    failed = result.failed;
+    // A job enqueued in the instant the last lane empties would be
+    // stranded behind the re-entry guard, so drain until the queue is
+    // honestly empty. The pass cap only stops a pathological loop.
+    for (var pass = 0; pass < 8; pass++) {
+      await _drain(container, tally);
+      final queued = container
+          .read(downloadQueueProvider)
+          .any((j) => j.state == QueueState.queued);
+      if (!queued) break;
+    }
   } finally {
     _running = false;
-    await ArchNotify.queueSummary(landed: landed, failed: failed);
+    await ArchNotify.queueSummary(landed: tally.landed, failed: tally.failed);
     await JobArt.prune();
   }
 }
 
-Future<({int landed, int failed})> _drain(ProviderContainer container) async {
-  var landed = 0;
-  var failed = 0;
+/// Library refresh after a landing, coalesced: three lanes landing
+/// together must not run three MediaStore scans at once.
+Timer? _songsRefresh;
+
+void _refreshSongsSoon(ProviderContainer container) {
+  _songsRefresh?.cancel();
+  _songsRefresh = Timer(const Duration(milliseconds: 700), () {
+    _songsRefresh = null;
+    container.invalidate(songsProvider);
+  });
+}
+
+Future<void> _drain(ProviderContainer container, _Tally tally) async {
   final queue = container.read(downloadQueueProvider.notifier);
+  final lanes = container.read(downloadLanesProvider).clamp(1, 8);
+  await Future.wait([
+    for (var i = 0; i < lanes; i++) _lane(container, queue, tally),
+  ]);
+}
+
+/// One lane: claim the next queued job, run it, repeat until the
+/// queue is empty.
+Future<void> _lane(
+  ProviderContainer container,
+  DownloadQueueNotifier queue,
+  _Tally tally,
+) async {
   while (true) {
-    final jobs = container.read(downloadQueueProvider);
-    QueueJob? next;
-    for (final j in jobs) {
-      if (j.state == QueueState.queued) {
-        next = j;
-        break;
-      }
+    final next = _claimNext(container, queue);
+    if (next == null) return;
+    try {
+      await _runJob(container, queue, next);
+    } catch (e, stack) {
+      // _runJob handles provider failures itself; anything reaching
+      // here is a defect in the lane's own bookkeeping. Swallow it
+      // into the row and keep the lane alive: one escaped error would
+      // reject Future.wait, clear the running flag while sibling
+      // lanes were still pulling, and let a second drain start on top
+      // of them.
+      ArchLog.e('queue', 'lane crashed on ${next.title}: $e', stack);
+      queue.update(
+        next.id,
+        state: QueueState.failed,
+        error: 'Pull failed: $e',
+        progress: 0,
+      );
     }
-    if (next == null) return (landed: landed, failed: failed);
-    await _runJob(container, queue, next);
     final row = [
       for (final j in container.read(downloadQueueProvider))
         if (j.id == next.id) j,
     ].firstOrNull;
     if (row == null) continue;
-    if (row.state == QueueState.done) landed++;
-    if (row.state == QueueState.failed) failed++;
+    if (row.state == QueueState.done) tally.landed++;
+    if (row.state == QueueState.failed) tally.failed++;
   }
+}
+
+/// Claim synchronously: the row flips to active before the first
+/// await, so two lanes can never take the same job.
+QueueJob? _claimNext(
+  ProviderContainer container,
+  DownloadQueueNotifier queue,
+) {
+  for (final j in container.read(downloadQueueProvider)) {
+    if (j.state != QueueState.queued) continue;
+    queue.update(
+      j.id,
+      state: QueueState.active,
+      phase: QueuePhase.resolving,
+      progress: 0.02,
+      clearError: true,
+    );
+    return j;
+  }
+  return null;
+}
+
+/// Shade progress across lanes: one ongoing row, positioned by the
+/// whole queue, captioned by whichever lane just ticked. Other lanes
+/// are named as a count so the row never flickers between tracks.
+void _notifyLane(
+  ProviderContainer container,
+  QueueJob job,
+  double progress,
+  String? artPath,
+  String? batchArt,
+) {
+  final rows = container.read(downloadQueueProvider);
+  final total = rows.length.clamp(1, 999);
+  var landed = 0;
+  var pulling = 0;
+  var units = 0.0;
+  for (final r in rows) {
+    if (r.state == QueueState.done || r.state == QueueState.failed) {
+      landed++;
+      units += 1;
+    } else if (r.state == QueueState.active) {
+      pulling++;
+      units += (r.id == job.id ? progress : r.progress).clamp(0.0, 0.95);
+    }
+  }
+  final fraction = (units / total).clamp(0.0, 1.0);
+  final others = pulling > 1 ? ' +${pulling - 1} more' : '';
+  final album = job.album.isNotEmpty;
+  unawaited(ArchNotify.queueProgress(
+    headline: album
+        ? job.album
+        : (pulling > 1 ? 'Pulling $pulling at once' : 'Pulling'),
+    body: album
+        ? '$landed of $total · ${job.title}$others'
+        : '${job.title}$others',
+    position: (landed + 1).clamp(1, total),
+    total: total,
+    fraction: fraction,
+    artPath: album ? batchArt : artPath,
+  ));
 }
 
 Future<void> _runJob(
@@ -143,54 +253,14 @@ Future<void> _runJob(
           queue.update(job.id, phase: phase, progress: progress);
           // Shade progress, throttled inside the notifier: the
           // runner ticks fast and the shade updates at most 1Hz.
-          final rows = container.read(downloadQueueProvider);
-          final siblings = [
-            for (final r in rows)
-              if (r.batchId == job.batchId) r,
-          ];
-          if (siblings.length > 1 && job.album.isNotEmpty) {
-            var finished = 0;
-            for (final r in siblings) {
-              if (r.state == QueueState.done ||
-                  r.state == QueueState.failed) {
-                finished++;
-              }
-            }
-            final total = siblings.length.clamp(1, 999);
-            final pos = (finished + 1).clamp(1, total);
-            final fraction = ((finished + progress.clamp(0.0, 1.0)) / total)
-                .clamp(0.0, 1.0);
-            unawaited(ArchNotify.queueProgress(
-              headline: job.album.isNotEmpty ? job.album : 'Album',
-              body: '$pos of $total · ${job.title}',
-              position: pos,
-              total: total,
-              fraction: fraction,
-              artPath: batchArt,
-            ));
-          } else {
-            var finished = 0;
-            for (final r in rows) {
-              if (r.state == QueueState.done ||
-                  r.state == QueueState.failed) {
-                finished++;
-              }
-            }
-            unawaited(ArchNotify.queueProgress(
-              body: job.title,
-              position: (finished + 1).clamp(1, rows.length.clamp(1, 999)),
-              total: rows.length.clamp(1, 999),
-              fraction: progress,
-              artPath: artPath,
-            ));
-          }
+          _notifyLane(container, job, progress, artPath, batchArt);
         },
       );
       landedPath = pulled.path;
       landedFormat = pulled.format;
       if (!container.read(downloadQueueProvider).any((j) => j.id == job.id)) {
         // Cancelled mid-flight: row gone, track still landed.
-        container.invalidate(songsProvider);
+        _refreshSongsSoon(container);
         return;
       }
       // Adopted credit: the provider's own artists win; the queue
@@ -232,8 +302,11 @@ Future<void> _runJob(
             bytes: pulled.bytes,
           ));
       container.read(needleGlowProvider.notifier).state = true;
-      await Future<void>.delayed(const Duration(seconds: 2));
-      container.invalidate(songsProvider);
+      // Short hold: with lanes running, a long pause here costs the
+      // whole queue a slot, and the glow itself survives until the
+      // pill is opened.
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      _refreshSongsSoon(container);
       return;
     } on NeedleException catch (e) {
       if (e.code == 'verify-required') {

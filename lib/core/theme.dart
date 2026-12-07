@@ -4,6 +4,11 @@ import 'package:flutter/material.dart';
 /// improvisation anywhere else: every color below is the law.
 const archPink = Color(0xFFFC3C44);
 const archPinkDim = Color(0xFFB3122E);
+
+/// Filled controls that carry white text: the day-mode pink reads
+/// 3.58:1 against white, which is fine for a hairline or a dot and not
+/// fine for a label. This deeper cut keeps the same family at 4.8:1.
+const archPinkFill = Color(0xFFE11D2E);
 const paper = Color(0xFFFFFFFF);
 const paperRaised = Color(0xFFF6F6F8);
 const ink = Color(0xFF0B0B0D);
