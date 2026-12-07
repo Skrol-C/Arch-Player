@@ -143,19 +143,23 @@ jobs:
       - name: Rename + resolve release notes (arm64 first)
         id: prep
         run: |
+          set -x
           TAG="${GITHUB_REF_NAME}"
           OUT="build/app/outputs/flutter-apk"
+          ls -l "$OUT"
           cp "$OUT/app-arm64-v8a-release.apk" "$OUT/ArchPlayer-${TAG}-arm64.apk"
           cp "$OUT/app-armeabi-v7a-release.apk" "$OUT/ArchPlayer-${TAG}-v7a.apk"
           cp "$OUT/app-x86_64-release.apk" "$OUT/ArchPlayer-${TAG}-x86_64.apk"
-          git fetch --tags --quiet
+          # A moved tag makes a plain --tags fetch exit 1 ("would clobber"),
+          # which under -e kills the step before any notes are written.
+          git fetch --tags -f --quiet || true
           PREV="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
           {
             echo "## What's changed"
             echo ""
             if [ -n "$PREV" ]; then
               git log "${PREV}..${TAG}" --pretty='- %s (%h)' --max-count=8 --reverse
-              N="$(git rev-list --count "${PREV}..${TAG}")"
+              N="$(git rev-list --count "${PREV}..${TAG}" || echo 0)"
               if [ "$N" -gt 8 ]; then
                 echo ""
                 echo "[Full changelog](https://github.com/Skrol-C/Arch-Player/compare/${PREV}...${TAG}) ($N commits)"
